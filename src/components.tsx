@@ -1,7 +1,7 @@
 import type { CatalogEntry, Item, Session } from './types'
 import { imageUrl, playUrl } from './jellyfin'
 import type { TrackEntry, TrackStatus } from './store'
-import { IconAvailable, IconMissing, IconTracked, IconUntracked } from './icons'
+import { IconAvailable, IconInfo, IconMissing, IconPlay, IconTracked, IconUntracked } from './icons'
 
 /** What a card needs, whether the title is on disk or only in the catalogue. */
 export type CardData = {
@@ -89,6 +89,7 @@ export function entryToCard(entry: CatalogEntry): CardData {
     availability: entry.availability,
     localId: entry.localId,
     imageUrl: entry.imageUrl,
+    item: entry.localItem,
     meta: [entry.year, entry.source].filter(Boolean).join(' · '),
     anime: entry.anime,
     overview: entry.overview,
@@ -199,7 +200,8 @@ export function Card({
   session: Session
   shape?: 'wide' | 'poster'
   tracked?: TrackStatus
-  onTrack: (card: CardData) => void
+  /** Bookmarking lives on search results and detail pages, not on library galleries. */
+  onTrack?: (card: CardData) => void
   onOpen: (card: CardData) => void
 }) {
   const href = card.localId ? `#/judul/${card.localId}` : `#/katalog/${card.key}?n=${encodeURIComponent(card.name)}`
@@ -224,21 +226,29 @@ export function Card({
         <div className="card-hover">
           <div className="card-hover-actions">
             {play ? (
-              <a className="card-action primary" href={play} target="_blank" rel="noreferrer">
-                Putar
+              <a
+                className="card-action primary"
+                href={play}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Putar ${card.name} di Jellyfin`}
+              >
+                <IconPlay />
               </a>
             ) : null}
-            <button
-              type="button"
-              className="card-action"
-              aria-pressed={Boolean(tracked)}
-              onClick={() => onTrack(card)}
-              aria-label={tracked ? `Hapus ${card.name} dari Daftar` : `Tambah ${card.name} ke Daftar`}
-            >
-              {tracked ? <IconTracked /> : <IconUntracked />}
-            </button>
+            {onTrack && (
+              <button
+                type="button"
+                className="card-action"
+                aria-pressed={Boolean(tracked)}
+                onClick={() => onTrack(card)}
+                aria-label={tracked ? `Hapus ${card.name} dari Daftar` : `Tambah ${card.name} ke Daftar`}
+              >
+                {tracked ? <IconTracked /> : <IconUntracked />}
+              </button>
+            )}
             <button type="button" className="card-action" onClick={() => onOpen(card)} aria-label={`Detail ${card.name}`}>
-              Detail
+              <IconInfo />
             </button>
           </div>
         </div>

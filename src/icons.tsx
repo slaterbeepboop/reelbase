@@ -51,3 +51,46 @@ export const IconUntracked = ({ title }: IconProps) => (
     <path d="M4 2.5h8v11l-4-3-4 3z" />
   </svg>
 )
+
+/** Watching: an eye, because it means "I am in the middle of this". */
+export const IconWatching = ({ title }: IconProps) => (
+  <svg {...svgProps} role="img">
+    {title && <title>{title}</title>}
+    <path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4S1.6 8 1.6 8Z" />
+    <circle cx="8" cy="8" r="1.7" />
+  </svg>
+)
+
+/** Later: a clock. */
+export const IconLater = ({ title }: IconProps) => (
+  <svg {...svgProps} role="img">
+    {title && <title>{title}</title>}
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 4.6V8l2.3 1.6" />
+  </svg>
+)
+
+/** Done: a check. */
+export const IconDone = ({ title }: IconProps) => (
+  <svg {...svgProps} role="img">
+    {title && <title>{title}</title>}
+    <path d="M3 8.4 6.4 12 13 4.6" />
+  </svg>
+)
+
+/** Play, sized for the hover panel. */
+export const IconPlay = ({ title }: IconProps) => (
+  <svg {...svgProps} role="img">
+    {title && <title>{title}</title>}
+    <path d="M5 3.4 12 8l-7 4.6z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+/** Info, for opening the detail page. */
+export const IconInfo = ({ title }: IconProps) => (
+  <svg {...svgProps} role="img">
+    {title && <title>{title}</title>}
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 7.4v3.8M8 5.1v.1" />
+  </svg>
+)

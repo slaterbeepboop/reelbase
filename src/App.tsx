@@ -12,7 +12,7 @@ import {
   setPlayed,
 } from './jellyfin'
 import { fetchTrailer, findCatalogEntry, searchCatalog } from './catalog'
-import { IconAvailable, IconMissing } from './icons'
+import { IconAvailable, IconDone, IconLater, IconMissing, IconWatching } from './icons'
 import {
   Card,
   CardGrid,
@@ -44,13 +44,11 @@ import {
 } from './store'
 import { loadServerConfig } from './config'
 
-type Layout = 'rails' | 'collage'
-
 type Kind = 'film' | 'tv' | 'anime'
 
 type Route =
   | { view: 'discover'; q: string }
-  | { view: 'browse'; kind: Kind; layout: Layout }
+  | { view: 'browse'; kind: Kind }
   | { view: 'list' }
   | { view: 'title'; id: string }
   | { view: 'catalog'; key: string; name: string }
@@ -60,8 +58,7 @@ const parseHash = (): Route => {
   const raw = location.hash.replace(/^#\/?/, '')
   const [path, qs] = raw.split('?')
   const params = new URLSearchParams(qs ?? '')
-  if (path === 'film' || path === 'tv' || path === 'anime')
-    return { view: 'browse', kind: path, layout: (params.get('l') as Layout) ?? 'rails' }
+  if (path === 'film' || path === 'tv' || path === 'anime') return { view: 'browse', kind: path }
   if (path === 'daftar') return { view: 'list' }
   if (path.startsWith('judul/')) return { view: 'title', id: decodeURIComponent(path.slice(6)) }
   if (path.startsWith('katalog/'))
@@ -215,7 +212,6 @@ export default function App() {
   }, [])
 
   const byId = useMemo(() => new Map(items.map((item) => [item.Id, item])), [items])
-  const libraryCards = useMemo(() => items.map(itemToCard), [items])
   const busy = booting || load === 'loading'
 
   const activeNav =
@@ -283,12 +279,10 @@ export default function App() {
         {!busy && load === 'ready' && route.view === 'browse' && (
           <Browse
             kind={route.kind}
-            layout={route.layout}
             items={items}
             track={track}
             session={session}
             trackOf={trackOf}
-            onTrack={toggleTrack}
             onOpen={openCard}
           />
         )}
@@ -296,7 +290,7 @@ export default function App() {
         {!busy && load === 'ready' && route.view === 'list' && (
           <TrackList
             entries={track}
-            library={byId}
+            library={items}
             session={session}
             onStatus={setStatus}
             onRemove={(key) => persistTrack(track.filter((entry) => entry.key !== key))}
@@ -472,8 +466,8 @@ function Discovery({
                 Buka pengaturan library Jellyfin
               </a>
             )}
-            <a className="btn" href="#/jelajah">
-              Cari judul di Jelajah
+            <a className="btn" href="#/">
+              Cari judul
             </a>
           </div>
         }
@@ -588,14 +582,14 @@ function SearchResults({
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [entries, setEntries] = useState<CatalogEntry[]>([])
   const [message, setMessage] = useState('')
-  const [filter, setFilter] = useState<'all' | 'Movie' | 'Series' | 'anime'>('all')
+  const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
   const [attempt, setAttempt] = useState(0)
   const latest = useRef(0)
 
   useEffect(() => {
     if (session.kind !== 'jellyfin') {
       setState('error')
-      setMessage('Jelajah butuh sambungan Jellyfin, karena katalog TMDb dan AniDB diambil lewat server itu.')
+      setMessage('Pencarian butuh sambungan Jellyfin, karena katalog TMDb dan AniDB diambil lewat server itu.')
       return
     }
     const term = query.trim()
@@ -625,8 +619,8 @@ function SearchResults({
   if (session.kind !== 'jellyfin') {
     return (
       <EmptyState
-        title="Jelajah butuh server"
-        body="Katalog film dan serial diambil lewat Jellyfin, yang sudah memegang kunci TMDb dan AniDB. Sambungkan dulu untuk mencari judul yang belum ada di disk."
+        title="Pencarian butuh server"
+        body="Katalog film, serial, dan anime diambil lewat Jellyfin, yang sudah memegang kunci TMDb dan AniDB. Sambungkan dulu."
         action={
           <a className="btn btn-primary" href="#/hubungkan">
             Hubungkan Jellyfin
@@ -640,52 +634,44 @@ function SearchResults({
     return (
       <>
         <div className="page-head">
-          <h1>Jelajah</h1>
-          <p>
-            Cari judul di TMDb dan AniDB. Hasil yang berkasnya sudah ada di Jellyfin bisa langsung diputar; yang
-            belum, masuk ke Daftar dulu.
-          </p>
+          <h1>Cari judul</h1>
         </div>
         <EmptyState
-          title="Ketik minimal dua huruf"
-          body="Kolom cari ada di kanan atas. Setiap hasil membawa status ketersediaannya, jadi tidak ada daftar terpisah untuk judul yang belum ada."
+          title="Ketik minimal dua huruf di kolom kanan atas"
+          body="Hasilnya datang dari TMDb untuk film dan serial, dan AniDB untuk anime. Setiap kartu membawa dua tanda: berkasnya ada di Jellyfin atau belum, dan sudah kamu tandai atau belum. Tekan penanda di kartu untuk menyimpannya ke Daftar."
         />
       </>
     )
   }
 
   const cards = entries.map(entryToCard)
-  const visible = cards.filter((card) => {
-    if (filter === 'all') return true
-    if (filter === 'anime') return card.anime
-    return card.type === filter && !card.anime
-  })
-  const ready = visible.filter((card) => card.availability === 'available')
-  const missing = visible.filter((card) => card.availability === 'missing')
-  const railProps = { session, trackOf, onTrack, onOpen }
+  const available = cards.filter((card) => card.availability === 'available')
+  const missing = cards.filter((card) => card.availability === 'missing')
+  const counts = { all: cards.length, available: available.length, missing: missing.length }
+  const visible = filter === 'all' ? cards : filter === 'available' ? available : missing
 
   return (
     <>
       <div className="page-head">
-        <h1>Jelajah</h1>
-        <p>
-          Hasil untuk <strong>“{query.trim()}”</strong> dari TMDb dan AniDB, dicocokkan dengan pustaka Jellyfin.
-        </p>
+        <h1>Cari judul</h1>
       </div>
 
-      <div className="filters">
-        {(
-          [
-            ['all', 'Semua'],
-            ['Movie', 'Film'],
-            ['Series', 'Serial'],
-            ['anime', 'Anime'],
-          ] as [typeof filter, string][]
-        ).map(([key, label]) => (
-          <button key={key} type="button" className="filter" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-            {label}
-          </button>
-        ))}
+      <div className="filters" role="group" aria-label="Saring hasil">
+        <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+          Semua <span className="tally">{counts.all}</span>
+        </button>
+        <button
+          type="button"
+          className="filter"
+          aria-pressed={filter === 'available'}
+          onClick={() => setFilter('available')}
+        >
+          <IconAvailable /> Tersedia <span className="tally">{counts.available}</span>
+        </button>
+        <button type="button" className="filter" aria-pressed={filter === 'missing'} onClick={() => setFilter('missing')}>
+          <IconMissing /> Belum ada <span className="tally">{counts.missing}</span>
+        </button>
+        <span className="query-echo">“{query.trim()}”</span>
       </div>
 
       {state === 'loading' && (
@@ -710,34 +696,24 @@ function SearchResults({
 
       {state === 'ready' && visible.length === 0 && (
         <EmptyState
-          title="Tidak ada hasil di filter ini"
-          body="Coba kata lain, atau lepas filter jenis untuk melihat semua hasil."
+          title={cards.length === 0 ? `Tidak ada hasil untuk “${query.trim()}”` : 'Tidak ada di filter ini'}
+          body={
+            cards.length === 0
+              ? 'Coba kata yang lebih pendek, atau ejaan judul dalam bahasa aslinya.'
+              : 'Lepas filter untuk melihat semua hasil.'
+          }
           action={
-            <button type="button" className="btn" onClick={() => setFilter('all')}>
-              Tampilkan semua
-            </button>
+            cards.length > 0 ? (
+              <button type="button" className="btn" onClick={() => setFilter('all')}>
+                Tampilkan semua
+              </button>
+            ) : undefined
           }
         />
       )}
 
-      {state === 'ready' && ready.length > 0 && (
-        <section className="section" aria-label="Ada di Jellyfin">
-          <div className="section-head">
-            <h2>Ada di Jellyfin</h2>
-            <span className="count">{ready.length} judul, bisa langsung diputar</span>
-          </div>
-          <CardGrid cards={ready} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
-        </section>
-      )}
-
-      {state === 'ready' && missing.length > 0 && (
-        <section className="section" aria-label="Belum ada di Jellyfin">
-          <div className="section-head">
-            <h2>Belum ada di Jellyfin</h2>
-            <span className="count">{missing.length} judul, tambahkan ke Daftar dulu</span>
-          </div>
-          <CardGrid cards={missing} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
-        </section>
+      {state === 'ready' && visible.length > 0 && (
+        <CardGrid cards={visible} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
       )}
     </>
   )
@@ -745,36 +721,35 @@ function SearchResults({
 
 function Browse({
   kind,
-  layout,
   items,
   track,
   session,
   trackOf,
-  onTrack,
   onOpen,
 }: {
   kind: Kind
-  layout: Layout
   items: Item[]
   track: TrackEntry[]
   session: Session
   trackOf: (key: string) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
   onOpen: (card: CardData) => void
 }) {
   const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
-  const [genre, setGenre] = useState('')
 
   const label = kind === 'film' ? 'Film' : kind === 'tv' ? 'TV' : 'Anime'
   const wanted = (card: CardData) =>
-    kind === 'anime' ? card.anime : kind === 'film' ? card.type === 'Movie' && !card.anime : card.type === 'Series' && !card.anime
+    kind === 'anime'
+      ? card.anime
+      : kind === 'film'
+        ? card.type === 'Movie' && !card.anime
+        : card.type === 'Series' && !card.anime
 
-  const local = items.map(itemToCard).filter(wanted)
-  const localIds = new Set(local.map((card) => card.localId))
+  const onDisk = items.map(itemToCard).filter(wanted)
+  const onDiskIds = new Set(onDisk.map((card) => card.localId))
 
-  // Titles tracked but not on disk still belong here: the gallery says what is missing.
-  const trackedMissing: CardData[] = track
-    .filter((entry) => !entry.localId || !localIds.has(entry.localId))
+  // Bookmarked titles with no file still belong in the gallery: the card says so.
+  const onlyTracked: CardData[] = track
+    .filter((entry) => !entry.localId || !onDiskIds.has(entry.localId))
     .map((entry) => ({
       key: entry.key,
       name: entry.name,
@@ -787,31 +762,17 @@ function Browse({
     }))
     .filter(wanted)
 
-  const all = [...local, ...trackedMissing]
-  const genres = [...new Set(all.flatMap((card) => card.genres ?? []).filter((g) => g !== 'Anime'))].sort()
-
-  const visible = all
-    .filter((card) => (filter === 'all' ? true : card.availability === filter))
-    .filter((card) => (genre ? card.genres?.includes(genre) : true))
-    .sort((a, b) => a.name.localeCompare(b.name))
-
-  const counts = {
-    all: all.length,
-    available: all.filter((card) => card.availability === 'available').length,
-    missing: all.filter((card) => card.availability === 'missing').length,
-  }
+  const counts = { all: onDisk.length + onlyTracked.length, available: onDisk.length, missing: onlyTracked.length }
+  const showOnDisk = filter !== 'missing'
+  const showTracked = filter !== 'available'
 
   return (
     <>
       <div className="page-head">
         <h1>{label}</h1>
-        <p>
-          {counts.available} tersedia di Jellyfin
-          {counts.missing > 0 ? `, ${counts.missing} masuk Daftar tapi berkasnya belum ada` : ''}.
-        </p>
       </div>
 
-      <div className="filters">
+      <div className="filters" role="group" aria-label="Saring">
         <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
           Semua <span className="tally">{counts.all}</span>
         </button>
@@ -821,107 +782,85 @@ function Browse({
           aria-pressed={filter === 'available'}
           onClick={() => setFilter('available')}
         >
-          <IconAvailable /> <span className="tally">{counts.available}</span>
-          <span className="sr-only">ada di Jellyfin</span>
+          <IconAvailable /> Tersedia <span className="tally">{counts.available}</span>
         </button>
-        <button
-          type="button"
-          className="filter"
-          aria-pressed={filter === 'missing'}
-          onClick={() => setFilter('missing')}
-        >
-          <IconMissing /> <span className="tally">{counts.missing}</span>
-          <span className="sr-only">belum ada di Jellyfin</span>
+        <button type="button" className="filter" aria-pressed={filter === 'missing'} onClick={() => setFilter('missing')}>
+          <IconMissing /> Belum ada <span className="tally">{counts.missing}</span>
         </button>
-        {genres.length > 0 && (
-          <>
-            <label className="sr-only" htmlFor="genre">
-              Genre
-            </label>
-            <select id="genre" value={genre} onChange={(event) => setGenre(event.target.value)}>
-              <option value="">Semua genre</option>
-              {genres.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
       </div>
 
-      {visible.length === 0 ? (
+      {counts.all === 0 ? (
         <EmptyState
-          title={all.length === 0 ? `Belum ada ${label.toLowerCase()} di Jellyfin` : 'Tidak ada judul di filter ini'}
-          body={
-            all.length === 0
-              ? 'Taruh berkasnya di folder media lalu pindai ulang, atau cari judulnya di Jelajah dan tambahkan ke Daftar supaya muncul di sini sebagai belum ada.'
-              : 'Lepas filter untuk melihat seluruh koleksi.'
-          }
+          title={`Belum ada ${label.toLowerCase()} sama sekali`}
+          body="Cari judulnya di kolom kanan atas, lalu tekan penanda di kartunya. Yang belum ada berkasnya tetap muncul di sini sebagai mosaik kecil, jadi kamu tahu apa yang perlu diunduh."
           action={
-            <div className="actions">
-              <a className="btn btn-primary" href="#/">
-                Cari di Jelajah
-              </a>
-              {all.length > 0 && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setFilter('all')
-                    setGenre('')
-                  }}
-                >
-                  Lepas filter
-                </button>
-              )}
-            </div>
+            <a className="btn btn-primary" href="#/">
+              Buka pencarian
+            </a>
           }
         />
-      ) : layout === 'collage' ? (
-        <Collage cards={visible} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
       ) : (
-        <CardGrid
-          cards={visible}
-          session={session}
-          shape={kind === 'anime' ? 'poster' : 'wide'}
-          trackOf={trackOf}
-          onTrack={onTrack}
-          onOpen={onOpen}
-        />
+        <>
+          {showOnDisk && onDisk.length > 0 && (
+            <section className="shelf" aria-label={`${label} yang ada di Jellyfin`}>
+              <div className="shelf-head">
+                <h2>Ada di Jellyfin</h2>
+                <span className="count">{onDisk.length}</span>
+              </div>
+              <div className="rail" data-shape={kind === 'anime' ? 'poster' : 'wide'}>
+                {onDisk.map((card) => (
+                  <Card
+                    key={card.key}
+                    card={card}
+                    session={session}
+                    shape={kind === 'anime' ? 'poster' : 'wide'}
+                    tracked={trackOf(card.key)}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {showTracked && onlyTracked.length > 0 && (
+            <section className="shelf" aria-label="Di Daftar, berkasnya belum ada">
+              <div className="shelf-head">
+                <h2>Di Daftar, belum ada</h2>
+                <span className="count">{onlyTracked.length}</span>
+              </div>
+              <div className="collage">
+                {onlyTracked.map((card) => (
+                  <Card
+                    key={card.key}
+                    card={card}
+                    session={session}
+                    shape="wide"
+                    tracked={trackOf(card.key)}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {filter !== 'all' && (filter === 'available' ? onDisk.length === 0 : onlyTracked.length === 0) && (
+            <EmptyState
+              title={filter === 'available' ? 'Tidak ada yang tersedia' : 'Tidak ada yang menunggu'}
+              body={
+                filter === 'available'
+                  ? 'Semua judul di halaman ini berkasnya belum ada di Jellyfin.'
+                  : 'Tidak ada judul di Daftar yang belum punya berkas.'
+              }
+              action={
+                <button type="button" className="btn" onClick={() => setFilter('all')}>
+                  Tampilkan semua
+                </button>
+              }
+            />
+          )}
+        </>
       )}
     </>
-  )
-}
-
-/** Dense edge-to-edge mosaic: no captions, name on hover, status as marks. */
-function Collage({
-  cards,
-  session,
-  trackOf,
-  onTrack,
-  onOpen,
-}: {
-  cards: CardData[]
-  session: Session
-  trackOf: (key: string) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
-  onOpen: (card: CardData) => void
-}) {
-  return (
-    <div className="collage">
-      {cards.map((card) => (
-        <Card
-          key={card.key}
-          card={card}
-          session={session}
-          shape="wide"
-          tracked={trackOf(card.key)}
-          onTrack={onTrack}
-          onOpen={onOpen}
-        />
-      ))}
-    </div>
   )
 }
 
@@ -934,16 +873,28 @@ function TrackList({
   onOpen,
 }: {
   entries: TrackEntry[]
-  library: Map<string, Item>
+  library: Item[]
   session: Session
   onStatus: (card: CardData, status: TrackStatus) => void
   onRemove: (key: string) => void
   onOpen: (card: CardData) => void
 }) {
   const buckets: TrackStatus[] = ['watching', 'later', 'done']
+  const STATUS_ICON: Record<TrackStatus, (props: { title?: string }) => React.ReactElement> = {
+    watching: IconWatching,
+    later: IconLater,
+    done: IconDone,
+  }
+
+  // A bookmark saved from search has no local id yet. Match by id first, then by name,
+  // so a title that was downloaded later stops claiming to be missing.
+  const byId = new Map(library.map((item) => [item.Id, item]))
+  const byName = new Map(library.map((item) => [item.Name.toLowerCase().trim(), item]))
+  const resolve = (entry: TrackEntry) =>
+    (entry.localId ? byId.get(entry.localId) : undefined) ?? byName.get(entry.name.toLowerCase().trim())
 
   const toCard = (entry: TrackEntry): CardData => {
-    const local = entry.localId ? library.get(entry.localId) : undefined
+    const local = resolve(entry)
     if (local) return { ...itemToCard(local), key: entry.key }
     return {
       key: entry.key,
@@ -952,7 +903,6 @@ function TrackList({
       year: entry.year,
       availability: 'missing',
       imageUrl: entry.imageUrl,
-      meta: [entry.year, 'Belum ada di Jellyfin'].filter(Boolean).join(' · '),
       genres: entry.genres,
       anime: entry.anime,
     }
@@ -963,20 +913,14 @@ function TrackList({
       <>
         <div className="page-head">
           <h1>Daftar</h1>
-          <p>Niatmu terhadap judul: yang sedang ditonton, yang ditunda, dan yang sudah selesai.</p>
         </div>
         <EmptyState
-          title="Daftar masih kosong"
-          body="Tambahkan judul dari Perpustakaan atau Jelajah. Judul yang belum ada di Jellyfin tetap tersimpan di sini, lengkap dengan tahun dan posternya."
+          title="Belum ada yang ditandai"
+          body="Ketik judul di kolom pencarian kanan atas, lalu tekan penanda di kartunya. Judul yang belum ada berkasnya tetap tersimpan di sini, jadi ini juga daftar belanja."
           action={
-            <div className="actions">
-              <a className="btn btn-primary" href="#/jelajah">
-                Cari di Jelajah
-              </a>
-              <a className="btn" href="#/">
-                Buka Perpustakaan
-              </a>
-            </div>
+            <a className="btn btn-primary" href="#/">
+              Buka pencarian
+            </a>
           }
         />
       </>
@@ -987,19 +931,15 @@ function TrackList({
     <>
       <div className="page-head">
         <h1>Daftar</h1>
-        <p>
-          {entries.length} judul, {entries.filter((entry) => !entry.localId || !library.has(entry.localId)).length}{' '}
-          di antaranya belum ada di Jellyfin. Status tonton dan favorit tetap diurus server.
-        </p>
       </div>
       {buckets.map((status) => {
         const list = entries.filter((entry) => entry.status === status)
         if (list.length === 0) return null
         return (
-          <section key={status} className="section" aria-label={STATUS_LABEL[status]}>
-            <div className="section-head">
+          <section key={status} className="shelf" aria-label={STATUS_LABEL[status]}>
+            <div className="shelf-head">
               <h2>{STATUS_LABEL[status]}</h2>
-              <span className="count">{list.length} judul</span>
+              <span className="count">{list.length}</span>
             </div>
             <div className="rail" data-shape="poster">
               {list.map((entry) => {
@@ -1015,13 +955,21 @@ function TrackList({
                       onOpen={onOpen}
                     />
                     <div className="track-move" role="group" aria-label={`Status untuk ${entry.name}`}>
-                      {buckets
-                        .filter((option) => option !== status)
-                        .map((option) => (
-                          <button key={option} type="button" className="filter" onClick={() => onStatus(card, option)}>
-                            Pindah ke {STATUS_LABEL[option].toLowerCase()}
+                      {buckets.map((option) => {
+                        const Icon = STATUS_ICON[option]
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            className="status-btn"
+                            aria-pressed={status === option}
+                            aria-label={`${entry.name}: ${STATUS_LABEL[option]}`}
+                            onClick={() => onStatus(card, option)}
+                          >
+                            <Icon />
                           </button>
-                        ))}
+                        )
+                      })}
                     </div>
                   </div>
                 )
@@ -1383,10 +1331,10 @@ function CatalogPage({
     return (
       <EmptyState
         title="Data judul tidak tersedia lagi"
-        body="Halaman ini butuh nama judul di alamatnya. Cari ulang judulnya di Jelajah, lalu buka dari hasil pencarian."
+        body="Halaman ini butuh nama judul di alamatnya. Cari ulang judulnya di kolom pencarian kanan atas, lalu buka dari hasilnya."
         action={
-          <a className="btn btn-primary" href="#/jelajah">
-            Buka Jelajah
+          <a className="btn btn-primary" href="#/">
+            Buka pencarian
           </a>
         }
       />
@@ -1425,7 +1373,7 @@ function CatalogPage({
               {entry.availability === 'available' ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}
             </span>
             <a className="btn" href="#/">
-              Kembali ke Jelajah
+              Kembali ke pencarian
             </a>
           </div>
           <div className="status-row" role="group" aria-label="Status di Daftar">

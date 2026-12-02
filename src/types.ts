@@ -55,6 +55,8 @@ export type CatalogEntry = {
   anime: boolean
   availability: 'available' | 'missing'
   localId?: string
+  /** The matching library item, so a catalogue card can still play and show progress. */
+  localItem?: Item
 }
 
 export type Session =

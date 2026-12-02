@@ -147,6 +147,7 @@ export async function searchCatalog(
     }
     entry.availability = 'available'
     entry.localId = local.Id
+    entry.localItem = local
     const seen = byLocal.get(local.Id)
     if (!seen) {
       byLocal.set(local.Id, entry)
