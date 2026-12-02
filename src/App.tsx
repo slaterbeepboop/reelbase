@@ -807,13 +807,13 @@ function Browse({
                 <h2>Ada di Jellyfin</h2>
                 <span className="count">{onDisk.length}</span>
               </div>
-              <div className="rail" data-shape={kind === 'anime' ? 'poster' : 'wide'}>
+              <div className="rail" data-shape="poster">
                 {onDisk.map((card) => (
                   <Card
                     key={card.key}
                     card={card}
                     session={session}
-                    shape={kind === 'anime' ? 'poster' : 'wide'}
+                    shape="poster"
                     tracked={trackOf(card.key)}
                     onOpen={onOpen}
                   />
@@ -834,7 +834,7 @@ function Browse({
                     key={card.key}
                     card={card}
                     session={session}
-                    shape="wide"
+                    shape="poster"
                     tracked={trackOf(card.key)}
                     onOpen={onOpen}
                   />

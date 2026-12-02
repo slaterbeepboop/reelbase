@@ -68,12 +68,20 @@ Serial menampilkan tab musim dan daftar episode dengan penanda mana yang sudah a
 
 ## Kartu dan hover
 
-Kartu 16:9 untuk film dan serial, poster 2:3 untuk anime. Saat kursor di atas kartu (hanya perangkat
-berpenunjuk, `@media (hover: hover)`), kartu naik sedikit dan panel aksi muncul di bawahnya: putar
-atau "Belum ada", tambah ke Daftar, dan panah ke detail. Panel itu memuat baris meta dan genre.
-Tidak ada cuplikan video otomatis: itu memaksa transcoding dan mengganggu.
+Semua kartu potret 2:3, film dan serial termasuk. Poster dari TMDb dan AniDB hampir selalu potret,
+dan memotongnya jadi 16:9 membuang separuh wajah. Seragam juga membuat galeri terbaca sebagai satu
+dinding, bukan campuran bentuk.
 
-Di layar sentuh tidak ada hover. Ketuk kartu membuka detail, dan semua aksi ada di sana.
+Saat kursor di atas kartu (hanya perangkat berpenunjuk, `@media (hover: hover)`), kartu membesar
+1,055x, terangkat dengan bayangan, dan panel muncul di bawahnya: judul, baris meta, lalu tombol
+putar, tandai, dan detail. Judul ada di panel karena poster sering tidak terbaca di ukuran kartu.
+Rail diberi padding atas dan bawah supaya skala serta bayangannya tidak terpotong oleh scroll.
+
+Kartu potret menyembunyikan baris meta di panel hover: di lebar 122 sampai 172px, judul dua baris
+dan tiga tombol sudah memenuhi setengah gambar.
+
+Tidak ada cuplikan video otomatis: itu memaksa transcoding dan mengganggu. Di layar sentuh tidak ada
+hover. Ketuk kartu membuka detail, dan semua aksi ada di sana.
 
 ## Dial
 

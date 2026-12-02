@@ -12,6 +12,12 @@ const ANIME_PROVIDERS = new Set(['AniDB', 'AniList', 'AniSearch'])
 
 const PROVIDER_ORDER = ['Tmdb', 'AniDB', 'Tvdb', 'Imdb', 'AniList']
 
+/** RemoteSearch hands back /original/ artwork, which is far too heavy for a 150px card. */
+const sized = (url?: string): string | undefined => {
+  if (!url) return undefined
+  return url.replace('/t/p/original/', '/t/p/w342/')
+}
+
 const normalize = (value: string) =>
   value
     .toLowerCase()
@@ -115,7 +121,7 @@ export async function searchCatalog(
         existing.providerIds = { ...existing.providerIds, ...ids }
         if (ANIME_PROVIDERS.has(source)) existing.anime = true
         if (!existing.overview && result.Overview) existing.overview = result.Overview
-        if (!existing.imageUrl && result.ImageUrl) existing.imageUrl = result.ImageUrl
+        if (!existing.imageUrl && result.ImageUrl) existing.imageUrl = sized(result.ImageUrl)
         continue
       }
 
@@ -124,7 +130,7 @@ export async function searchCatalog(
         name,
         type,
         year,
-        imageUrl: result.ImageUrl,
+        imageUrl: sized(result.ImageUrl),
         overview: result.Overview,
         providerIds: { ...ids },
         source,

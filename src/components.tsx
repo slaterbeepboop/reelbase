@@ -191,7 +191,7 @@ function TrackButton({
 export function Card({
   card,
   session,
-  shape = 'wide',
+  shape = 'poster',
   tracked,
   onTrack,
   onOpen,
@@ -213,7 +213,7 @@ export function Card({
         <Poster
           card={card}
           session={session}
-          kind={shape === 'poster' ? 'primary' : 'backdrop'}
+          kind="primary"
           width={shape === 'poster' ? 360 : 640}
         />
         {card.progress ? (
@@ -262,7 +262,7 @@ export function Card({
 export function Rail({
   title,
   count,
-  shape = 'wide',
+  shape = 'poster',
   cards,
   session,
   trackOf,
