@@ -8,7 +8,6 @@ import {
   fetchLibrary,
   fetchResume,
   login,
-  playUrl,
   serverDashboardUrl,
   setFavorite,
   setPlayed,
@@ -28,6 +27,7 @@ import {
 } from './components'
 import { clearSession, readRawSession, readTrack, saveSession, writeTrack, type TrackStatus } from './store'
 import { loadServerConfig } from './config'
+import { PlayButton } from './PlayButton'
 
 type Route =
   | { view: 'home' }
@@ -158,18 +158,6 @@ export default function App() {
     })
   }, [])
 
-  const onPlay = useCallback(
-    (item: Item) => {
-      if (session.kind === 'sample') {
-        go('#/hubungkan')
-        return
-      }
-      const url = playUrl(session, item)
-      if (url) window.open(url, '_blank', 'noopener')
-    },
-    [session],
-  )
-
   const onToggleFavorite = useCallback(
     async (item: Item) => {
       const next = !item.UserData?.IsFavorite
@@ -267,7 +255,6 @@ export default function App() {
             session={session}
             configError={configError}
             onOpen={(item) => go(`#/judul/${item.Id}`)}
-            onPlay={onPlay}
           />
         )}
 
@@ -286,7 +273,6 @@ export default function App() {
           <TitlePage
             item={byId.get(route.id)}
             session={session}
-            onPlay={onPlay}
             onFavorite={onToggleFavorite}
             track={track[route.id]}
             onTrack={remember}
@@ -417,7 +403,6 @@ function Home({
   session,
   configError,
   onOpen,
-  onPlay,
 }: {
   items: Item[]
   resume: Item[]
@@ -428,7 +413,6 @@ function Home({
   session: Session
   configError: string
   onOpen: (item: Item) => void
-  onPlay: (item: Item) => void
 }) {
   if (items.length === 0) {
     return (
@@ -501,9 +485,11 @@ function Home({
           </div>
           <p className="overview">{featured.Overview ?? 'Belum ada sinopsis di server.'}</p>
           <div className="actions">
-            <button type="button" className="btn btn-primary" onClick={() => onPlay(featured)}>
-              {featuredProgress > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
-            </button>
+            <PlayButton
+              item={featured}
+              session={session}
+              label={featuredProgress > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+            />
             <button type="button" className="btn" onClick={() => onOpen(featured)}>
               Lihat detail
             </button>
@@ -630,7 +616,6 @@ function Browse({
 function TitlePage({
   item,
   session,
-  onPlay,
   onFavorite,
   track,
   onTrack,
@@ -639,7 +624,6 @@ function TitlePage({
 }: {
   item?: Item
   session: Session
-  onPlay: (item: Item) => void
   onFavorite: (item: Item) => void
   track?: TrackStatus
   onTrack: (id: string, status: TrackStatus) => void
@@ -734,9 +718,11 @@ function TitlePage({
           </div>
           <p className="overview">{item.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
           <div className="actions">
-            <button type="button" className="btn btn-primary" onClick={() => onPlay(item)}>
-              {progressOf(item) > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
-            </button>
+            <PlayButton
+              item={item}
+              session={session}
+              label={progressOf(item) > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+            />
             <button
               type="button"
               className="btn"
