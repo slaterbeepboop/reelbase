@@ -1185,18 +1185,21 @@ function TitlePage({
       {isSeries && (
         <>
           <div className="seasons" role="tablist" aria-label="Musim">
-            {seasons.map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="tab"
-                className="season-tab"
-                aria-selected={season === n}
-                onClick={() => setSeason(n)}
-              >
-                Musim {n}
-              </button>
-            ))}
+            {seasons.map((n) => {
+              const total = episodes.filter((episode) => (episode.ParentIndexNumber ?? 1) === n).length
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  role="tab"
+                  className="season-tab"
+                  aria-selected={season === n}
+                  onClick={() => setSeason(n)}
+                >
+                  Musim {n} <span className="season-count">{total}</span>
+                </button>
+              )
+            })}
           </div>
           {state === 'loading' && (
             <div className="episodes" aria-live="polite">
@@ -1227,6 +1230,18 @@ function TitlePage({
                     <p className="ep-overview">{episode.Overview ?? 'Belum ada sinopsis episode.'}</p>
                   </div>
                   <div className="ep-side">
+                    {playUrl(session, episode) && (
+                      <a
+                        className="ep-play"
+                        href={playUrl(session, episode)}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Putar ${epCode(episode)} ${episode.Name} di Jellyfin`}
+                        title="Putar di Jellyfin"
+                      >
+                        <IconPlay />
+                      </a>
+                    )}
                     <span>{runtime(episode.RunTimeTicks)}</span>
                     <button
                       type="button"

@@ -43,8 +43,12 @@ say "membuat berkas video placeholder"
 docker exec jellyfin sh -c "
 set -e
 FF=$FFMPEG
+rm -f '/media/Shows/The Mentalist (2008)/Season 01/'*.mp4 \
+      '/media/Shows/The Mentalist (2008)/Season 02/'*.mp4 \
+      '/media/Anime/Guilty Crown (2011)/Season 01/'*.mp4
 mkdir -p '/media/Movies/Jack Reacher (2012)' \
          '/media/Shows/The Mentalist (2008)/Season 01' \
+         '/media/Shows/The Mentalist (2008)/Season 02' \
          '/media/Anime/Guilty Crown (2011)/Season 01'
 
 clip() {
@@ -54,10 +58,15 @@ clip() {
 }
 
 clip '/media/Movies/Jack Reacher (2012)/Jack Reacher (2012).mp4'
-for e in 01 02 03; do
+
+# Full seasons, not samples. The Mentalist runs 23 episodes per season and
+# Guilty Crown is a single 22-episode run, so a half-filled season would read as
+# a broken library instead of a seeded one.
+for e in \$(seq -w 1 23); do
   clip \"/media/Shows/The Mentalist (2008)/Season 01/The Mentalist (2008) - S01E\$e.mp4\"
+  clip \"/media/Shows/The Mentalist (2008)/Season 02/The Mentalist (2008) - S02E\$e.mp4\"
 done
-for e in 01 02 03; do
+for e in \$(seq -w 1 22); do
   clip \"/media/Anime/Guilty Crown (2011)/Season 01/Guilty Crown (2011) - S01E\$e.mp4\"
 done
 "

@@ -1077,6 +1077,13 @@ button:disabled,
   background: rgba(255, 255, 255, 0.05);
 }
 
+.season-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+
 .episodes {
   display: grid;
   gap: 2px;
@@ -1159,6 +1166,28 @@ button:disabled,
   font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
+}
+
+.ep-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.ep-play:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ep-play svg {
+  width: 16px;
+  height: 16px;
 }
 
 .ep-watched {
