@@ -1,28 +1,37 @@
-export type TrackStatus = 'later' | 'watching' | 'done'
+export type TrackStatus = 'watching' | 'later' | 'done'
+
+/** A saved intention. It carries a snapshot so a title stays readable when it is not on disk. */
+export type TrackEntry = {
+  key: string
+  status: TrackStatus
+  name: string
+  type: 'Movie' | 'Series'
+  year?: number
+  imageUrl?: string
+  genres?: string[]
+  localId?: string
+  anime?: boolean
+  addedAt: number
+}
 
 const SESSION_KEY = 'reelbase.session'
 const TRACK_KEY = 'reelbase.track'
 const OPTOUT_KEY = 'reelbase.ignoreConfig'
 
-/** Set when the reader chose sample mode, so the install config stops signing them in. */
-export const configIgnored = () => localStorage.getItem(OPTOUT_KEY) === '1'
-
-export const setConfigIgnored = (value: boolean) => {
-  if (value) localStorage.setItem(OPTOUT_KEY, '1')
-  else localStorage.removeItem(OPTOUT_KEY)
-}
-
-export function readTrack(): Record<string, TrackStatus> {
+export function readTrack(): TrackEntry[] {
   try {
     const raw = localStorage.getItem(TRACK_KEY)
-    return raw ? (JSON.parse(raw) as Record<string, TrackStatus>) : {}
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((entry): entry is TrackEntry => Boolean(entry?.key && entry?.name && entry?.status))
   } catch {
-    return {}
+    return []
   }
 }
 
-export function writeTrack(value: Record<string, TrackStatus>) {
-  localStorage.setItem(TRACK_KEY, JSON.stringify(value))
+export function writeTrack(entries: TrackEntry[]) {
+  localStorage.setItem(TRACK_KEY, JSON.stringify(entries))
 }
 
 export function readRawSession<T>(): T | undefined {
@@ -40,4 +49,12 @@ export function saveSession(value: unknown) {
 
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY)
+}
+
+/** Set when the reader chose offline mode, so the install config stops signing them in. */
+export const configIgnored = () => localStorage.getItem(OPTOUT_KEY) === '1'
+
+export const setConfigIgnored = (value: boolean) => {
+  if (value) localStorage.setItem(OPTOUT_KEY, '1')
+  else localStorage.removeItem(OPTOUT_KEY)
 }

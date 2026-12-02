@@ -5,6 +5,8 @@ export type ServerConfig = {
   publicUrl?: string
   username: string
   password: string
+  /** Optional TMDb key, only needed for trailers. */
+  tmdbApiKey?: string
 }
 
 /**
@@ -22,6 +24,7 @@ export async function loadServerConfig(): Promise<ServerConfig | null> {
       publicUrl: data.publicUrl,
       username: data.username,
       password: data.password ?? '',
+      tmdbApiKey: data.tmdbApiKey,
     }
   } catch {
     return null

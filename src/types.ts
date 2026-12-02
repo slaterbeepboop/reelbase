@@ -6,6 +6,8 @@ export type UserData = {
   IsFavorite?: boolean
 }
 
+export type Person = { Name: string; Role?: string; Type?: string }
+
 /** Subset of a Jellyfin BaseItemDto that this app renders. */
 export type Item = {
   Id: string
@@ -15,8 +17,6 @@ export type Item = {
   ProductionYear?: number
   RunTimeTicks?: number
   Genres?: string[]
-  /** Server-side file or folder path; used to spot the anime library. */
-  Path?: string
   ProductionLocations?: string[]
   OfficialRating?: string
   CommunityRating?: number
@@ -30,9 +30,31 @@ export type Item = {
   ImageTags?: { Primary?: string }
   BackdropImageTags?: string[]
   Studios?: { Name: string }[]
+  People?: Person[]
+  Taglines?: string[]
+  ProviderIds?: Record<string, string>
+  /** Server-side file or folder path; used to spot the anime library. */
+  Path?: string
   UserData?: UserData
-  /** Sample-library only: locally drawn plate art instead of server images. */
-  Sample?: { art: [string, string] }
+}
+
+/**
+ * A title from the outside catalogue (TMDb, AniDB) that may or may not be on disk.
+ * Availability is a property of the entry, never a separate list.
+ */
+export type CatalogEntry = {
+  /** Stable identity, derived from the preferred provider id. */
+  key: string
+  name: string
+  type: 'Movie' | 'Series'
+  year?: number
+  imageUrl?: string
+  overview?: string
+  providerIds: Record<string, string>
+  source: string
+  anime: boolean
+  availability: 'available' | 'missing'
+  localId?: string
 }
 
 export type Session =
@@ -45,5 +67,7 @@ export type Session =
       token: string
       userId: string
       userName: string
+      /** Optional: TMDb key, needed for trailers. Jellyfin no longer fetches them. */
+      tmdbApiKey?: string
     }
-  | { kind: 'sample' }
+  | { kind: 'offline' }

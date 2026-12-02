@@ -3,7 +3,7 @@ import type { Item, Session } from './types'
 const CLIENT = 'Reelbase'
 const VERSION = '0.1.0'
 const FIELDS =
-  'Overview,Genres,Path,ProductionLocations,ProductionYear,RunTimeTicks,ImageTags,BackdropImageTags,UserData,OfficialRating,CommunityRating,Studios,Status,ChildCount,RecursiveItemCount,PrimaryImageAspectRatio'
+  'Overview,Genres,Path,ProductionLocations,ProductionYear,RunTimeTicks,ImageTags,BackdropImageTags,UserData,OfficialRating,CommunityRating,Studios,Status,ChildCount,RecursiveItemCount,ProviderIds,Taglines,People,PrimaryImageAspectRatio'
 
 export const normalizeBase = (raw: string) => raw.trim().replace(/\/+$/, '')
 
@@ -26,7 +26,7 @@ const authHeader = (token?: string) =>
     token ? `, Token="${token}"` : ''
   }`
 
-async function request<T>(base: string, path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
+export async function request<T>(base: string, path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
   const { token, ...rest } = init
   const res = await fetch(`${base}${path}`, {
     ...rest,
@@ -49,6 +49,7 @@ export async function login(
   username: string,
   password: string,
   publicUrl?: string,
+  tmdbApiKey?: string,
 ): Promise<Session> {
   const url = normalizeBase(base)
   const data = await request<{ AccessToken: string; User: { Id: string; Name: string } }>(
@@ -63,6 +64,7 @@ export async function login(
     token: data.AccessToken,
     userId: data.User.Id,
     userName: data.User.Name,
+    tmdbApiKey,
   }
 }
 
@@ -153,7 +155,6 @@ export async function setPlayed(
 }
 
 export function imageUrl(item: Item, s: Session, kind: 'primary' | 'backdrop', width: number): string | undefined {
-  if (item.Sample) return undefined
   if (s.kind !== 'jellyfin') return undefined
   if (kind === 'backdrop') {
     const tag = item.BackdropImageTags?.[0]

@@ -1,29 +1,35 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Item, Session } from './types'
-import { SAMPLE_ITEMS, sampleEpisodes } from './sample'
-import { imageUrl } from './jellyfin'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CatalogEntry, Item, Session } from './types'
 import {
   connectWithKey,
   fetchEpisodes,
   fetchLibrary,
   fetchResume,
   login,
+  playUrl,
   serverDashboardUrl,
   setFavorite,
   setPlayed,
 } from './jellyfin'
+import { fetchTrailer, findCatalogEntry, searchCatalog } from './catalog'
+import { IconAvailable, IconMissing } from './icons'
 import {
-  Art,
   Card,
+  CardGrid,
   EmptyState,
-  Grid,
+  Poster,
   Rail,
   RailSkeleton,
+  StatusMarks,
   epCode,
   episodeCount,
+  entryToCard,
   isAnime,
+  itemToCard,
   progressOf,
   runtime,
+  trackFromCard,
+  type CardData,
 } from './components'
 import {
   clearSession,
@@ -33,27 +39,35 @@ import {
   saveSession,
   setConfigIgnored,
   writeTrack,
+  type TrackEntry,
   type TrackStatus,
 } from './store'
 import { loadServerConfig } from './config'
-import { PlayButton } from './PlayButton'
+
+type Layout = 'rails' | 'collage'
+
+type Kind = 'film' | 'tv' | 'anime'
 
 type Route =
-  | { view: 'home' }
-  | { view: 'browse'; kind: 'film' | 'serial' | 'anime' }
-  | { view: 'title'; id: string }
+  | { view: 'discover'; q: string }
+  | { view: 'browse'; kind: Kind; layout: Layout }
   | { view: 'list' }
+  | { view: 'title'; id: string }
+  | { view: 'catalog'; key: string; name: string }
   | { view: 'connect' }
-  | { view: 'search'; q: string }
 
 const parseHash = (): Route => {
-  const [path, qs] = location.hash.replace(/^#\/?/, '').split('?')
-  if (path === 'film' || path === 'serial' || path === 'anime') return { view: 'browse', kind: path }
-  if (path.startsWith('judul/')) return { view: 'title', id: decodeURIComponent(path.slice(6)) }
+  const raw = location.hash.replace(/^#\/?/, '')
+  const [path, qs] = raw.split('?')
+  const params = new URLSearchParams(qs ?? '')
+  if (path === 'film' || path === 'tv' || path === 'anime')
+    return { view: 'browse', kind: path, layout: (params.get('l') as Layout) ?? 'rails' }
   if (path === 'daftar') return { view: 'list' }
+  if (path.startsWith('judul/')) return { view: 'title', id: decodeURIComponent(path.slice(6)) }
+  if (path.startsWith('katalog/'))
+    return { view: 'catalog', key: decodeURIComponent(path.slice(8)), name: params.get('n') ?? '' }
   if (path === 'hubungkan') return { view: 'connect' }
-  if (path === 'cari') return { view: 'search', q: new URLSearchParams(qs ?? '').get('q') ?? '' }
-  return { view: 'home' }
+  return { view: 'discover', q: params.get('q') ?? '' }
 }
 
 const go = (hash: string) => {
@@ -65,11 +79,14 @@ const initialSession = (): Session => {
   if (saved?.kind === 'jellyfin' && saved.token) {
     return { ...saved, publicUrl: saved.publicUrl || saved.base }
   }
-  return { kind: 'sample' }
+  return { kind: 'offline' }
 }
 
-const kindLabel = (kind: Route & { view: 'browse' }) =>
-  kind.kind === 'film' ? 'Film' : kind.kind === 'serial' ? 'Serial' : 'Anime'
+const STATUS_LABEL: Record<TrackStatus, string> = {
+  watching: 'Sedang ditonton',
+  later: 'Tonton nanti',
+  done: 'Selesai',
+}
 
 export default function App() {
   const [session, setSession] = useState<Session>(initialSession)
@@ -83,8 +100,16 @@ export default function App() {
   )
   const [booting, setBooting] = useState(session.kind !== 'jellyfin')
   const [route, setRoute] = useState<Route>(parseHash)
-  const [track, setTrack] = useState<Record<string, TrackStatus>>(readTrack)
-  const [query, setQuery] = useState('')
+  const [track, setTrack] = useState<TrackEntry[]>(readTrack)
+
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseHash())
+      window.scrollTo({ top: 0 })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   // The install script leaves credentials behind so nobody has to type a password here.
   useEffect(() => {
@@ -100,7 +125,13 @@ export default function App() {
       }
       if (config.publicUrl) setConfigPublicUrl(config.publicUrl)
       try {
-        const next = await login(config.baseUrl, config.username, config.password, config.publicUrl)
+        const next = await login(
+          config.baseUrl,
+          config.username,
+          config.password,
+          config.publicUrl,
+          config.tmdbApiKey,
+        )
         if (cancelled) return
         setConfigIgnored(false)
         saveSession(next)
@@ -108,7 +139,7 @@ export default function App() {
       } catch (err) {
         if (cancelled) return
         setConfigError(
-          `Server di ${config.publicUrl ?? config.baseUrl} tidak bisa dipakai otomatis (${(err as Error).message}). Cek apakah Jellyfin hidup, atau hubungkan ulang manual.`,
+          `Server di ${config.publicUrl ?? config.baseUrl} tidak bisa dipakai otomatis (${(err as Error).message}). Cek apakah Jellyfin hidup, atau hubungkan manual.`,
         )
       } finally {
         if (!cancelled) setBooting(false)
@@ -120,24 +151,15 @@ export default function App() {
   }, [session])
 
   useEffect(() => {
-    const onHash = () => {
-      setRoute(parseHash())
-      window.scrollTo({ top: 0 })
-    }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
-  }, [])
-
-  useEffect(() => {
     let cancelled = false
-    setLoad('loading')
-    setError('')
-    if (session.kind === 'sample') {
-      setItems(SAMPLE_ITEMS)
-      setResume(SAMPLE_ITEMS.filter((i) => progressOf(i) > 0))
+    if (session.kind === 'offline') {
+      setItems([])
+      setResume([])
       setLoad('ready')
       return
     }
+    setLoad('loading')
+    setError('')
     Promise.all([fetchLibrary(session), fetchResume(session)])
       .then(([library, resumeItems]) => {
         if (cancelled) return
@@ -155,75 +177,61 @@ export default function App() {
     }
   }, [session])
 
-  useEffect(() => {
-    document.documentElement.style.setProperty('--accent', 'var(--film)')
-  }, [route])
-
-  const patchItem = useCallback((id: string, patch: (item: Item) => Item) => {
-    setItems((prev) => prev.map((item) => (item.Id === id ? patch(item) : item)))
-    setResume((prev) => prev.map((item) => (item.Id === id ? patch(item) : item)))
+  const persistTrack = useCallback((next: TrackEntry[]) => {
+    writeTrack(next)
+    setTrack(next)
   }, [])
 
-  const remember = useCallback((id: string, status: TrackStatus) => {
-    setTrack((prev) => {
-      const next = { ...prev, [id]: status }
-      writeTrack(next)
-      return next
-    })
-  }, [])
-
-  const onToggleFavorite = useCallback(
-    async (item: Item) => {
-      const next = !item.UserData?.IsFavorite
-      patchItem(item.Id, (i) => ({ ...i, UserData: { ...i.UserData, IsFavorite: next } }))
-      if (session.kind === 'jellyfin') {
-        try {
-          await setFavorite(session, item.Id, next)
-        } catch {
-          patchItem(item.Id, (i) => ({ ...i, UserData: { ...i.UserData, IsFavorite: !next } }))
-        }
+  const toggleTrack = useCallback(
+    (card: CardData) => {
+      const existing = track.find((entry) => entry.key === card.key)
+      if (existing) {
+        persistTrack(track.filter((entry) => entry.key !== card.key))
+        return
       }
+      persistTrack([{ ...trackFromCard(card, 'later') }, ...track])
     },
-    [patchItem, session],
+    [persistTrack, track],
   )
 
+  const setStatus = useCallback(
+    (card: CardData, status: TrackStatus) => {
+      const existing = track.find((entry) => entry.key === card.key)
+      const next = existing
+        ? track.map((entry) => (entry.key === card.key ? { ...entry, status } : entry))
+        : [{ ...trackFromCard(card, status) }, ...track]
+      persistTrack(next)
+    },
+    [persistTrack, track],
+  )
+
+  const trackOf = useCallback(
+    (key: string) => track.find((entry) => entry.key === key)?.status,
+    [track],
+  )
+
+  const openCard = useCallback((card: CardData) => {
+    go(card.localId ? `#/judul/${card.localId}` : `#/katalog/${card.key}?n=${encodeURIComponent(card.name)}`)
+  }, [])
+
+  const byId = useMemo(() => new Map(items.map((item) => [item.Id, item])), [items])
+  const libraryCards = useMemo(() => items.map(itemToCard), [items])
   const busy = booting || load === 'loading'
-  const byId = useMemo(() => new Map(items.map((i) => [i.Id, i])), [items])
-  const films = useMemo(() => items.filter((i) => i.Type === 'Movie' && !isAnime(i)), [items])
-  const series = useMemo(() => items.filter((i) => i.Type === 'Series' && !isAnime(i)), [items])
-  const anime = useMemo(() => items.filter(isAnime), [items])
 
-  const genres = useMemo(() => {
-    const counts = new Map<string, number>()
-    items.forEach((item) =>
-      item.Genres?.filter((g) => g !== 'Anime').forEach((g) => counts.set(g, (counts.get(g) ?? 0) + 1)),
-    )
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g)
-  }, [items])
-
-  const genreRails = useMemo(
-    () =>
-      genres.slice(0, 3).map((genre) => ({
-        genre,
-        items: items.filter((i) => i.Genres?.includes(genre)),
-      })),
-    [genres, items],
-  )
-
-  const activeNav = route.view === 'browse' ? route.kind : route.view === 'home' ? 'home' : ''
+  const activeNav =
+    route.view === 'browse' ? route.kind : route.view === 'list' ? 'list' : 'discover'
 
   return (
     <>
       <Header
         session={session}
         active={activeNav}
-        query={query}
-        onQuery={setQuery}
-        onSubmitSearch={(q) => go(q ? `#/cari?q=${encodeURIComponent(q)}` : '#/cari')}
+        initialQuery={route.view === 'discover' ? route.q : ''}
+        onSubmitSearch={(q) => go(q ? `#/?q=${encodeURIComponent(q)}` : '#/')}
       />
 
       <main className="page" id="main">
-        {busy && route.view === 'home' && (
+        {busy && route.view === 'discover' && (
           <>
             <div className="billboard" aria-hidden="true">
               <div className="billboard-media skeleton" />
@@ -236,50 +244,63 @@ export default function App() {
         {!booting && load === 'error' && (
           <EmptyState
             title="Server Jellyfin tidak menjawab"
-            body={`Panggilan ke ${session.kind === 'jellyfin' ? session.base : 'server'} gagal: ${error}`}
+            body={`Panggilan ke ${session.kind === 'jellyfin' ? session.publicUrl : 'server'} gagal: ${error}`}
             action={
               <div className="actions">
                 <button type="button" className="btn btn-primary" onClick={() => setSession({ ...session })}>
                   Coba lagi
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    clearSession()
-                    setSession({ kind: 'sample' })
-                    go('#/')
-                  }}
-                >
-                  Pakai mode contoh
-                </button>
+                <a className="btn" href="#/hubungkan">
+                  Atur sambungan
+                </a>
               </div>
             }
           />
         )}
 
-        {!busy && load === 'ready' && route.view === 'home' && (
-          <Home
-            items={items}
-            resume={resume}
-            films={films}
-            series={series}
-            anime={anime}
-            genreRails={genreRails}
-            session={session}
-            configError={configError}
-            onOpen={(item) => go(`#/judul/${item.Id}`)}
-          />
-        )}
+        {!busy && load === 'ready' && route.view === 'discover' &&
+          (route.q ? (
+            <SearchResults
+              session={session}
+              library={items}
+              query={route.q}
+              trackOf={trackOf}
+              onTrack={toggleTrack}
+              onOpen={openCard}
+            />
+          ) : (
+            <Discovery
+              items={items}
+              resume={resume}
+              session={session}
+              configError={configError}
+              trackOf={trackOf}
+              onTrack={toggleTrack}
+              onOpen={openCard}
+            />
+          ))}
 
         {!busy && load === 'ready' && route.view === 'browse' && (
           <Browse
             kind={route.kind}
-            title={kindLabel(route as Extract<Route, { view: 'browse' }>)}
-            items={route.kind === 'film' ? films : route.kind === 'serial' ? series : anime}
+            layout={route.layout}
+            items={items}
+            track={track}
             session={session}
-            genres={genres}
-            onOpen={(item) => go(`#/judul/${item.Id}`)}
+            trackOf={trackOf}
+            onTrack={toggleTrack}
+            onOpen={openCard}
+          />
+        )}
+
+        {!busy && load === 'ready' && route.view === 'list' && (
+          <TrackList
+            entries={track}
+            library={byId}
+            session={session}
+            onStatus={setStatus}
+            onRemove={(key) => persistTrack(track.filter((entry) => entry.key !== key))}
+            onOpen={openCard}
           />
         )}
 
@@ -287,33 +308,26 @@ export default function App() {
           <TitlePage
             item={byId.get(route.id)}
             session={session}
-            onFavorite={onToggleFavorite}
-            track={track[route.id]}
-            onTrack={remember}
-            onBack={() => history.back()}
-            onEpisodeWatched={async (ep, watched) => {
-              if (session.kind === 'jellyfin') await setPlayed(session, ep.Id, watched)
+            trackOf={trackOf}
+            onStatus={setStatus}
+            onFavorite={async (item, on) => {
+              if (session.kind !== 'jellyfin') return
+              await setFavorite(session, item.Id, on)
+            }}
+            onEpisodeWatched={async (episode, watched) => {
+              if (session.kind === 'jellyfin') await setPlayed(session, episode.Id, watched)
             }}
           />
         )}
 
-        {!busy && load === 'ready' && route.view === 'list' && (
-          <Tracker
-            track={track}
-            byId={byId}
+        {!booting && route.view === 'catalog' && (
+          <CatalogPage
             session={session}
-            onOpen={(item) => go(`#/judul/${item.Id}`)}
-            onBrowse={() => go('#/film')}
-          />
-        )}
-
-        {!busy && load === 'ready' && route.view === 'search' && (
-          <Search
-            q={route.q}
-            items={items}
-            session={session}
-            onOpen={(item) => go(`#/judul/${item.Id}`)}
-            onSubmit={(q) => go(q ? `#/cari?q=${encodeURIComponent(q)}` : '#/cari')}
+            library={items}
+            entryKey={route.key}
+            entryName={route.name}
+            trackOf={trackOf}
+            onStatus={setStatus}
           />
         )}
 
@@ -328,10 +342,10 @@ export default function App() {
               setSession(next)
               go('#/')
             }}
-            onSample={() => {
+            onOffline={() => {
               clearSession()
               setConfigIgnored(true)
-              setSession({ kind: 'sample' })
+              setSession({ kind: 'offline' })
               go('#/')
             }}
           />
@@ -344,17 +358,19 @@ export default function App() {
 function Header({
   session,
   active,
-  query,
-  onQuery,
+  initialQuery,
   onSubmitSearch,
 }: {
   session: Session
   active: string
-  query: string
-  onQuery: (value: string) => void
+  initialQuery: string
   onSubmitSearch: (q: string) => void
 }) {
   const [stuck, setStuck] = useState(false)
+  const [query, setQuery] = useState(initialQuery)
+
+  useEffect(() => setQuery(initialQuery), [initialQuery])
+
   useEffect(() => {
     const onScroll = () => setStuck(window.scrollY > 8)
     onScroll()
@@ -363,16 +379,16 @@ function Header({
   }, [])
 
   const links = [
-    { href: '#/', label: 'Beranda', key: 'home' },
+    { href: '#/', label: 'Jelajah', key: 'discover' },
     { href: '#/film', label: 'Film', key: 'film' },
-    { href: '#/serial', label: 'Serial', key: 'serial' },
+    { href: '#/tv', label: 'TV', key: 'tv' },
     { href: '#/anime', label: 'Anime', key: 'anime' },
     { href: '#/daftar', label: 'Daftar', key: 'list' },
   ]
 
   return (
     <header className="site-header" data-stuck={stuck}>
-      <a className="wordmark" href="#/" aria-label="Reelbase, ke beranda">
+      <a className="wordmark" href="#/" aria-label="Reelbase, ke perpustakaan">
         Reelbase <span>jellyfin</span>
       </a>
       <nav className="nav-links" aria-label="Navigasi utama">
@@ -392,106 +408,134 @@ function Header({
           }}
         >
           <label className="sr-only" htmlFor="search">
-            Cari judul
+            Cari judul di TMDb dan AniDB
           </label>
           <input
             id="search"
             type="search"
             value={query}
-            placeholder="Cari judul"
-            onChange={(event) => onQuery(event.target.value)}
+            placeholder="Cari film, serial, anime"
+            onChange={(event) => setQuery(event.target.value)}
           />
         </form>
         <a className="chip-connect" href="#/hubungkan">
           <span className="dot" data-live={session.kind === 'jellyfin'} aria-hidden="true" />
-          {session.kind === 'jellyfin' ? session.userName : 'Mode contoh'}
+          {session.kind === 'jellyfin' ? session.userName : 'Luring'}
         </a>
       </div>
     </header>
   )
 }
 
-function Home({
+function Discovery({
   items,
   resume,
-  films,
-  series,
-  anime,
-  genreRails,
   session,
   configError,
+  trackOf,
+  onTrack,
   onOpen,
 }: {
   items: Item[]
   resume: Item[]
-  films: Item[]
-  series: Item[]
-  anime: Item[]
-  genreRails: { genre: string; items: Item[] }[]
   session: Session
   configError: string
-  onOpen: (item: Item) => void
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
 }) {
-  if (items.length === 0) {
+  if (session.kind === 'offline') {
     return (
       <EmptyState
-        title="Pustaka masih kosong"
-        body="Server Jellyfin tersambung, tapi belum ada film atau serial di dalamnya. Tambahkan folder media ke satu library di Jellyfin, lalu muat ulang halaman ini."
+        title="Belum tersambung ke Jellyfin"
+        body="Reelbase membaca katalog dari server Jellyfin. Sambungkan dulu, atau jalankan scripts/install.sh untuk menyiapkan server beserta akunnya."
         action={
-          serverDashboardUrl(session) ? (
-            <a className="btn btn-primary" href={serverDashboardUrl(session)} target="_blank" rel="noreferrer">
-              Buka pengaturan library Jellyfin
+          <div className="actions">
+            <a className="btn btn-primary" href="#/hubungkan">
+              Hubungkan Jellyfin
             </a>
-          ) : undefined
+          </div>
         }
       />
     )
   }
 
-  const featured = resume[0] ?? items.find((i) => i.Type === 'Series') ?? items[0]
-  const featuredProgress = progressOf(featured)
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        title="Pustaka masih kosong"
+        body="Server tersambung, tapi belum ada film atau serial di dalamnya. Taruh berkas di folder media lalu pindai ulang, atau jalankan scripts/seed.sh untuk mengisi tiga judul contoh dengan metadata dari TMDb dan AniDB."
+        action={
+          <div className="actions">
+            {serverDashboardUrl(session) && (
+              <a className="btn btn-primary" href={serverDashboardUrl(session)} target="_blank" rel="noreferrer">
+                Buka pengaturan library Jellyfin
+              </a>
+            )}
+            <a className="btn" href="#/jelajah">
+              Cari judul di Jelajah
+            </a>
+          </div>
+        }
+      />
+    )
+  }
+
+  const cards = items.map(itemToCard)
+  const resumeCards = resume.map(itemToCard)
+  const films = cards.filter((card) => card.type === 'Movie' && !card.anime)
+  const series = cards.filter((card) => card.type === 'Series' && !card.anime)
+  const anime = cards.filter((card) => card.anime)
+
+  const featuredItem =
+    resume[0] ?? [...items].sort((a, b) => (b.ProductionYear ?? 0) - (a.ProductionYear ?? 0))[0]
+  const featured = itemToCard(featuredItem)
+  const featuredProgress = progressOf(featuredItem)
+  const play = playUrl(session, featuredItem)
+
+  const genres = new Map<string, CardData[]>()
+  for (const card of cards) {
+    for (const genre of card.genres ?? []) {
+      if (genre === 'Anime') continue
+      const bucket = genres.get(genre) ?? []
+      if (bucket.length < 12) bucket.push(card)
+      genres.set(genre, bucket)
+    }
+  }
+  const genreRails = [...genres.entries()].filter(([, list]) => list.length >= 2).slice(0, 3)
+
+  const railProps = { session, trackOf, onTrack, onOpen }
 
   return (
     <>
-      {session.kind === 'sample' && (
+      {configError && (
         <div className="notice">
-          <strong>Mode contoh</strong>
-          <p>
-            {configError ||
-              'Judul, sinopsis, dan gambar di halaman ini fiktif, dipakai untuk pratinjau tata letak. Hubungkan Jellyfin untuk melihat pustaka asli.'}
-          </p>
+          <strong>Perhatian</strong>
+          <p>{configError}</p>
           <a className="link-more" href="#/hubungkan">
-            {configError ? 'Atur sambungan' : 'Hubungkan Jellyfin'}
+            Atur sambungan
           </a>
         </div>
       )}
 
-      <section
-        className="billboard"
-        data-flat={!imageUrl(featured, session, 'backdrop', 1600) && !imageUrl(featured, session, 'primary', 1600)}
-        aria-label={`Sorotan: ${featured.Name}`}
-      >
-        {!imageUrl(featured, session, 'backdrop', 1600) && !imageUrl(featured, session, 'primary', 1600) ? null : (
-          <div className="billboard-media">
-            <Art item={featured} session={session} kind="backdrop" width={1600} eager backdropFallback />
-          </div>
-        )}
+      <section className="billboard" aria-label={`Sorotan: ${featured.name}`}>
+        <div className="billboard-media">
+          <Poster card={featured} session={session} kind="backdrop" width={1600} eager />
+        </div>
         <div className="billboard-body">
-          <p className="eyebrow">
-            {featuredProgress > 0 ? 'Lanjut tonton' : isAnime(featured) ? 'Anime pilihan' : 'Sorotan'}
-          </p>
-          <h1>{featured.Name}</h1>
+          <p className="eyebrow">{featuredProgress > 0 ? 'Lanjut tonton' : 'Sorotan'}</p>
+          <h1>{featured.name}</h1>
           <div className="meta-line">
             {[
-              featured.CommunityRating ? featured.CommunityRating.toFixed(1) : '',
-              featured.ProductionYear ? String(featured.ProductionYear) : '',
-              featured.Type === 'Series'
-                ? episodeCount(featured)
-                  ? `${episodeCount(featured)} episode`
+              featuredItem.CommunityRating ? featuredItem.CommunityRating.toFixed(1) : '',
+              featured.year ? String(featured.year) : '',
+              featuredItem.Type === 'Series'
+                ? episodeCount(featuredItem)
+                  ? `${episodeCount(featuredItem)} episode`
                   : ''
-                : runtime(featured.RunTimeTicks),
-              featured.OfficialRating ?? '',
-              ...(featured.Genres?.slice(0, 2) ?? []),
+                : runtime(featuredItem.RunTimeTicks),
+              featuredItem.OfficialRating ?? '',
+              ...(featured.genres?.slice(0, 2) ?? []),
             ]
               .filter(Boolean)
               .map((part, index) => (
@@ -501,132 +545,491 @@ function Home({
                 </span>
               ))}
           </div>
-          <p className="overview">{featured.Overview ?? 'Belum ada sinopsis di server.'}</p>
+          <p className="overview">{featuredItem.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
           <div className="actions">
-            <PlayButton
-              item={featured}
-              session={session}
-              label={featuredProgress > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
-            />
-            <button type="button" className="btn" onClick={() => onOpen(featured)}>
+            {play && (
+              <a className="btn btn-primary" href={play} target="_blank" rel="noreferrer">
+                {featuredProgress > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+              </a>
+            )}
+            <a className="btn" href={`#/judul/${featuredItem.Id}`}>
               Lihat detail
-            </button>
+            </a>
           </div>
         </div>
       </section>
 
-      <Rail
-        title="Lanjut tonton"
-        count={resume.length ? `${resume.length} judul` : undefined}
-        items={resume}
-        session={session}
-        onOpen={onOpen}
-      />
-      <Rail title="Film" count={`${films.length} judul`} items={films.slice(0, 14)} session={session} onOpen={onOpen} />
-      <Rail
-        title="Serial"
-        count={`${series.length} judul`}
-        items={series.slice(0, 14)}
-        session={session}
-        onOpen={onOpen}
-      />
-      <Rail
-        title="Anime"
-        count={`${anime.length} judul`}
-        shape="poster"
-        items={anime}
-        session={session}
-        onOpen={onOpen}
-      />
-      {genreRails.map((rail) => (
-        <Rail key={rail.genre} title={rail.genre} items={rail.items} session={session} onOpen={onOpen} />
+      <Rail title="Lanjut tonton" count={resumeCards.length ? `${resumeCards.length} judul` : undefined} cards={resumeCards} {...railProps} />
+      <Rail title="Film" count={`${films.length} judul`} cards={films} {...railProps} />
+      <Rail title="Serial" count={`${series.length} judul`} cards={series} {...railProps} />
+      <Rail title="Anime" count={`${anime.length} judul`} shape="poster" cards={anime} {...railProps} />
+      {genreRails.map(([genre, list]) => (
+        <Rail key={genre} title={genre} cards={list} {...railProps} />
       ))}
+    </>
+  )
+}
+
+function SearchResults({
+  session,
+  library,
+  query,
+  trackOf,
+  onTrack,
+  onOpen,
+}: {
+  session: Session
+  library: Item[]
+  query: string
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
+}) {
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [entries, setEntries] = useState<CatalogEntry[]>([])
+  const [message, setMessage] = useState('')
+  const [filter, setFilter] = useState<'all' | 'Movie' | 'Series' | 'anime'>('all')
+  const [attempt, setAttempt] = useState(0)
+  const latest = useRef(0)
+
+  useEffect(() => {
+    if (session.kind !== 'jellyfin') {
+      setState('error')
+      setMessage('Jelajah butuh sambungan Jellyfin, karena katalog TMDb dan AniDB diambil lewat server itu.')
+      return
+    }
+    const term = query.trim()
+    if (term.length < 2) {
+      setState('idle')
+      setEntries([])
+      return
+    }
+    const ticket = ++latest.current
+    setState('loading')
+    const timer = window.setTimeout(() => {
+      void searchCatalog(session, term, library)
+        .then((found) => {
+          if (latest.current !== ticket) return
+          setEntries(found)
+          setState('ready')
+        })
+        .catch((err: Error) => {
+          if (latest.current !== ticket) return
+          setMessage(err.message)
+          setState('error')
+        })
+    }, 450)
+    return () => window.clearTimeout(timer)
+  }, [query, session, library, attempt])
+
+  if (session.kind !== 'jellyfin') {
+    return (
+      <EmptyState
+        title="Jelajah butuh server"
+        body="Katalog film dan serial diambil lewat Jellyfin, yang sudah memegang kunci TMDb dan AniDB. Sambungkan dulu untuk mencari judul yang belum ada di disk."
+        action={
+          <a className="btn btn-primary" href="#/hubungkan">
+            Hubungkan Jellyfin
+          </a>
+        }
+      />
+    )
+  }
+
+  if (query.trim().length < 2) {
+    return (
+      <>
+        <div className="page-head">
+          <h1>Jelajah</h1>
+          <p>
+            Cari judul di TMDb dan AniDB. Hasil yang berkasnya sudah ada di Jellyfin bisa langsung diputar; yang
+            belum, masuk ke Daftar dulu.
+          </p>
+        </div>
+        <EmptyState
+          title="Ketik minimal dua huruf"
+          body="Kolom cari ada di kanan atas. Setiap hasil membawa status ketersediaannya, jadi tidak ada daftar terpisah untuk judul yang belum ada."
+        />
+      </>
+    )
+  }
+
+  const cards = entries.map(entryToCard)
+  const visible = cards.filter((card) => {
+    if (filter === 'all') return true
+    if (filter === 'anime') return card.anime
+    return card.type === filter && !card.anime
+  })
+  const ready = visible.filter((card) => card.availability === 'available')
+  const missing = visible.filter((card) => card.availability === 'missing')
+  const railProps = { session, trackOf, onTrack, onOpen }
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>Jelajah</h1>
+        <p>
+          Hasil untuk <strong>“{query.trim()}”</strong> dari TMDb dan AniDB, dicocokkan dengan pustaka Jellyfin.
+        </p>
+      </div>
+
+      <div className="filters">
+        {(
+          [
+            ['all', 'Semua'],
+            ['Movie', 'Film'],
+            ['Series', 'Serial'],
+            ['anime', 'Anime'],
+          ] as [typeof filter, string][]
+        ).map(([key, label]) => (
+          <button key={key} type="button" className="filter" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {state === 'loading' && (
+        <div className="card-grid" aria-live="polite" aria-busy="true">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="skeleton" style={{ aspectRatio: '2 / 3' }} />
+          ))}
+        </div>
+      )}
+
+      {state === 'error' && (
+        <EmptyState
+          title="Pencarian gagal"
+          body={`${message} Coba lagi sebentar, atau periksa sambungan ke Jellyfin.`}
+          action={
+            <button type="button" className="btn" onClick={() => setAttempt((n) => n + 1)}>
+              Coba lagi
+            </button>
+          }
+        />
+      )}
+
+      {state === 'ready' && visible.length === 0 && (
+        <EmptyState
+          title="Tidak ada hasil di filter ini"
+          body="Coba kata lain, atau lepas filter jenis untuk melihat semua hasil."
+          action={
+            <button type="button" className="btn" onClick={() => setFilter('all')}>
+              Tampilkan semua
+            </button>
+          }
+        />
+      )}
+
+      {state === 'ready' && ready.length > 0 && (
+        <section className="section" aria-label="Ada di Jellyfin">
+          <div className="section-head">
+            <h2>Ada di Jellyfin</h2>
+            <span className="count">{ready.length} judul, bisa langsung diputar</span>
+          </div>
+          <CardGrid cards={ready} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
+        </section>
+      )}
+
+      {state === 'ready' && missing.length > 0 && (
+        <section className="section" aria-label="Belum ada di Jellyfin">
+          <div className="section-head">
+            <h2>Belum ada di Jellyfin</h2>
+            <span className="count">{missing.length} judul, tambahkan ke Daftar dulu</span>
+          </div>
+          <CardGrid cards={missing} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
+        </section>
+      )}
     </>
   )
 }
 
 function Browse({
   kind,
-  title,
+  layout,
   items,
+  track,
   session,
-  genres,
+  trackOf,
+  onTrack,
   onOpen,
 }: {
-  kind: 'film' | 'serial' | 'anime'
-  title: string
+  kind: Kind
+  layout: Layout
   items: Item[]
+  track: TrackEntry[]
   session: Session
-  genres: string[]
-  onOpen: (item: Item) => void
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
 }) {
+  const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
   const [genre, setGenre] = useState('')
-  const [sort, setSort] = useState<'judul' | 'tahun' | 'rating'>('judul')
 
-  const visible = useMemo(() => {
-    const filtered = genre ? items.filter((i) => i.Genres?.includes(genre)) : items
-    const sorted = [...filtered]
-    if (sort === 'tahun') sorted.sort((a, b) => (b.ProductionYear ?? 0) - (a.ProductionYear ?? 0))
-    else if (sort === 'rating') sorted.sort((a, b) => (b.CommunityRating ?? 0) - (a.CommunityRating ?? 0))
-    else sorted.sort((a, b) => a.Name.localeCompare(b.Name))
-    return sorted
-  }, [genre, items, sort])
+  const label = kind === 'film' ? 'Film' : kind === 'tv' ? 'TV' : 'Anime'
+  const wanted = (card: CardData) =>
+    kind === 'anime' ? card.anime : kind === 'film' ? card.type === 'Movie' && !card.anime : card.type === 'Series' && !card.anime
 
-  const intro =
-    kind === 'anime'
-      ? 'Serial dan film animasi Jepang. Detail judul memakai susunan musim dan episode, sama seperti data Shoko di plugin Shokofin.'
-      : kind === 'film'
-        ? 'Semua film di pustaka Jellyfin kamu, urut sesuai pilihanmu.'
-        : 'Semua serial di pustaka Jellyfin kamu. Buka judulnya untuk melihat daftar musim dan episode.'
+  const local = items.map(itemToCard).filter(wanted)
+  const localIds = new Set(local.map((card) => card.localId))
+
+  // Titles tracked but not on disk still belong here: the gallery says what is missing.
+  const trackedMissing: CardData[] = track
+    .filter((entry) => !entry.localId || !localIds.has(entry.localId))
+    .map((entry) => ({
+      key: entry.key,
+      name: entry.name,
+      type: entry.type,
+      year: entry.year,
+      availability: 'missing' as const,
+      imageUrl: entry.imageUrl,
+      genres: entry.genres,
+      anime: entry.anime,
+    }))
+    .filter(wanted)
+
+  const all = [...local, ...trackedMissing]
+  const genres = [...new Set(all.flatMap((card) => card.genres ?? []).filter((g) => g !== 'Anime'))].sort()
+
+  const visible = all
+    .filter((card) => (filter === 'all' ? true : card.availability === filter))
+    .filter((card) => (genre ? card.genres?.includes(genre) : true))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  const counts = {
+    all: all.length,
+    available: all.filter((card) => card.availability === 'available').length,
+    missing: all.filter((card) => card.availability === 'missing').length,
+  }
 
   return (
     <>
       <div className="page-head">
-        <h1>{title}</h1>
-        <p>{intro}</p>
+        <h1>{label}</h1>
+        <p>
+          {counts.available} tersedia di Jellyfin
+          {counts.missing > 0 ? `, ${counts.missing} masuk Daftar tapi berkasnya belum ada` : ''}.
+        </p>
       </div>
+
       <div className="filters">
+        <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+          Semua <span className="tally">{counts.all}</span>
+        </button>
         <button
           type="button"
           className="filter"
-          aria-pressed={genre === ''}
-          onClick={() => setGenre('')}
+          aria-pressed={filter === 'available'}
+          onClick={() => setFilter('available')}
         >
-          Semua
+          <IconAvailable /> <span className="tally">{counts.available}</span>
+          <span className="sr-only">ada di Jellyfin</span>
         </button>
-        {genres.slice(0, 8).map((g) => (
-          <button
-            key={g}
-            type="button"
-            className="filter"
-            aria-pressed={genre === g}
-            onClick={() => setGenre(g)}
-          >
-            {g}
-          </button>
-        ))}
-        <label className="sr-only" htmlFor="sort">
-          Urutkan
-        </label>
-        <select id="sort" value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
-          <option value="judul">Urut: judul</option>
-          <option value="tahun">Urut: tahun terbaru</option>
-          <option value="rating">Urut: rating tertinggi</option>
-        </select>
+        <button
+          type="button"
+          className="filter"
+          aria-pressed={filter === 'missing'}
+          onClick={() => setFilter('missing')}
+        >
+          <IconMissing /> <span className="tally">{counts.missing}</span>
+          <span className="sr-only">belum ada di Jellyfin</span>
+        </button>
+        {genres.length > 0 && (
+          <>
+            <label className="sr-only" htmlFor="genre">
+              Genre
+            </label>
+            <select id="genre" value={genre} onChange={(event) => setGenre(event.target.value)}>
+              <option value="">Semua genre</option>
+              {genres.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
       </div>
+
       {visible.length === 0 ? (
         <EmptyState
-          title="Tidak ada judul di filter ini"
-          body="Coba pilih genre lain, atau kosongkan filter untuk melihat seluruh koleksi."
+          title={all.length === 0 ? `Belum ada ${label.toLowerCase()} di Jellyfin` : 'Tidak ada judul di filter ini'}
+          body={
+            all.length === 0
+              ? 'Taruh berkasnya di folder media lalu pindai ulang, atau cari judulnya di Jelajah dan tambahkan ke Daftar supaya muncul di sini sebagai belum ada.'
+              : 'Lepas filter untuk melihat seluruh koleksi.'
+          }
           action={
-            <button type="button" className="btn" onClick={() => setGenre('')}>
-              Tampilkan semua
-            </button>
+            <div className="actions">
+              <a className="btn btn-primary" href="#/">
+                Cari di Jelajah
+              </a>
+              {all.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setFilter('all')
+                    setGenre('')
+                  }}
+                >
+                  Lepas filter
+                </button>
+              )}
+            </div>
           }
         />
+      ) : layout === 'collage' ? (
+        <Collage cards={visible} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
       ) : (
-        <Grid items={visible} session={session} onOpen={onOpen} />
+        <CardGrid
+          cards={visible}
+          session={session}
+          shape={kind === 'anime' ? 'poster' : 'wide'}
+          trackOf={trackOf}
+          onTrack={onTrack}
+          onOpen={onOpen}
+        />
       )}
+    </>
+  )
+}
+
+/** Dense edge-to-edge mosaic: no captions, name on hover, status as marks. */
+function Collage({
+  cards,
+  session,
+  trackOf,
+  onTrack,
+  onOpen,
+}: {
+  cards: CardData[]
+  session: Session
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
+}) {
+  return (
+    <div className="collage">
+      {cards.map((card) => (
+        <Card
+          key={card.key}
+          card={card}
+          session={session}
+          shape="wide"
+          tracked={trackOf(card.key)}
+          onTrack={onTrack}
+          onOpen={onOpen}
+        />
+      ))}
+    </div>
+  )
+}
+
+function TrackList({
+  entries,
+  library,
+  session,
+  onStatus,
+  onRemove,
+  onOpen,
+}: {
+  entries: TrackEntry[]
+  library: Map<string, Item>
+  session: Session
+  onStatus: (card: CardData, status: TrackStatus) => void
+  onRemove: (key: string) => void
+  onOpen: (card: CardData) => void
+}) {
+  const buckets: TrackStatus[] = ['watching', 'later', 'done']
+
+  const toCard = (entry: TrackEntry): CardData => {
+    const local = entry.localId ? library.get(entry.localId) : undefined
+    if (local) return { ...itemToCard(local), key: entry.key }
+    return {
+      key: entry.key,
+      name: entry.name,
+      type: entry.type,
+      year: entry.year,
+      availability: 'missing',
+      imageUrl: entry.imageUrl,
+      meta: [entry.year, 'Belum ada di Jellyfin'].filter(Boolean).join(' · '),
+      genres: entry.genres,
+      anime: entry.anime,
+    }
+  }
+
+  if (entries.length === 0) {
+    return (
+      <>
+        <div className="page-head">
+          <h1>Daftar</h1>
+          <p>Niatmu terhadap judul: yang sedang ditonton, yang ditunda, dan yang sudah selesai.</p>
+        </div>
+        <EmptyState
+          title="Daftar masih kosong"
+          body="Tambahkan judul dari Perpustakaan atau Jelajah. Judul yang belum ada di Jellyfin tetap tersimpan di sini, lengkap dengan tahun dan posternya."
+          action={
+            <div className="actions">
+              <a className="btn btn-primary" href="#/jelajah">
+                Cari di Jelajah
+              </a>
+              <a className="btn" href="#/">
+                Buka Perpustakaan
+              </a>
+            </div>
+          }
+        />
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>Daftar</h1>
+        <p>
+          {entries.length} judul, {entries.filter((entry) => !entry.localId || !library.has(entry.localId)).length}{' '}
+          di antaranya belum ada di Jellyfin. Status tonton dan favorit tetap diurus server.
+        </p>
+      </div>
+      {buckets.map((status) => {
+        const list = entries.filter((entry) => entry.status === status)
+        if (list.length === 0) return null
+        return (
+          <section key={status} className="section" aria-label={STATUS_LABEL[status]}>
+            <div className="section-head">
+              <h2>{STATUS_LABEL[status]}</h2>
+              <span className="count">{list.length} judul</span>
+            </div>
+            <div className="rail" data-shape="poster">
+              {list.map((entry) => {
+                const card = toCard(entry)
+                return (
+                  <div key={entry.key} className="track-row">
+                    <Card
+                      card={card}
+                      session={session}
+                      shape="poster"
+                      tracked={status}
+                      onTrack={() => onRemove(entry.key)}
+                      onOpen={onOpen}
+                    />
+                    <div className="track-move" role="group" aria-label={`Status untuk ${entry.name}`}>
+                      {buckets
+                        .filter((option) => option !== status)
+                        .map((option) => (
+                          <button key={option} type="button" className="filter" onClick={() => onStatus(card, option)}>
+                            Pindah ke {STATUS_LABEL[option].toLowerCase()}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
     </>
   )
 }
@@ -634,18 +1037,16 @@ function Browse({
 function TitlePage({
   item,
   session,
+  trackOf,
+  onStatus,
   onFavorite,
-  track,
-  onTrack,
-  onBack,
   onEpisodeWatched,
 }: {
   item?: Item
   session: Session
-  onFavorite: (item: Item) => void
-  track?: TrackStatus
-  onTrack: (id: string, status: TrackStatus) => void
-  onBack: () => void
+  trackOf: (key: string) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus) => void
+  onFavorite: (item: Item, on: boolean) => Promise<void>
   onEpisodeWatched: (episode: Item, watched: boolean) => Promise<void>
 }) {
   const [episodes, setEpisodes] = useState<Item[]>([])
@@ -654,25 +1055,21 @@ function TitlePage({
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!item || item.Type !== 'Series') return
+    if (!item || item.Type !== 'Series' || session.kind !== 'jellyfin') return
     let cancelled = false
     setState('loading')
-    const load = async () => {
-      try {
-        const list =
-          session.kind === 'jellyfin' ? await fetchEpisodes(session, item.Id) : sampleEpisodes(item.Id)
+    void fetchEpisodes(session, item.Id)
+      .then((list) => {
         if (cancelled) return
         setEpisodes(list)
-        const firstSeason = list[0]?.ParentIndexNumber ?? 1
-        setSeason(firstSeason)
+        setSeason(list[0]?.ParentIndexNumber ?? 1)
         setState('ready')
-      } catch (err) {
+      })
+      .catch((err: Error) => {
         if (cancelled) return
-        setError((err as Error).message)
+        setError(err.message)
         setState('error')
-      }
-    }
-    void load()
+      })
     return () => {
       cancelled = true
     }
@@ -682,30 +1079,36 @@ function TitlePage({
     return (
       <EmptyState
         title="Judul tidak ditemukan"
-        body="Judul ini tidak ada di pustaka yang sedang dimuat. Kembali ke daftar dan pilih judul lain."
+        body="Judul ini tidak ada di pustaka yang sedang dimuat. Kembali ke perpustakaan dan pilih judul lain."
         action={
-          <button type="button" className="btn btn-primary" onClick={onBack}>
-            Kembali
-          </button>
+          <a className="btn btn-primary" href="#/">
+            Kembali ke perpustakaan
+          </a>
         }
       />
     )
   }
 
-  const seasons = [...new Set(episodes.map((e) => e.ParentIndexNumber ?? 1))].sort((a, b) => a - b)
-  const seasonEpisodes = episodes.filter((e) => (e.ParentIndexNumber ?? 1) === season)
+  const card = itemToCard(item)
+  const tracked = trackOf(card.key)
+  const seasons = [...new Set(episodes.map((episode) => episode.ParentIndexNumber ?? 1))].sort((a, b) => a - b)
+  const seasonEpisodes = episodes.filter((episode) => (episode.ParentIndexNumber ?? 1) === season)
   const isSeries = item.Type === 'Series'
+  const play = playUrl(session, item)
+  const actors = (item.People ?? []).filter((person) => person.Type === 'Actor').slice(0, 8)
 
   const toggleWatched = async (episode: Item) => {
     const next = !episode.UserData?.Played
     setEpisodes((prev) =>
-      prev.map((e) => (e.Id === episode.Id ? { ...e, UserData: { ...e.UserData, Played: next } } : e)),
+      prev.map((entry) => (entry.Id === episode.Id ? { ...entry, UserData: { ...entry.UserData, Played: next } } : entry)),
     )
     try {
       await onEpisodeWatched(episode, next)
     } catch {
       setEpisodes((prev) =>
-        prev.map((e) => (e.Id === episode.Id ? { ...e, UserData: { ...e.UserData, Played: !next } } : e)),
+        prev.map((entry) =>
+          entry.Id === episode.Id ? { ...entry, UserData: { ...entry.UserData, Played: !next } } : entry,
+        ),
       )
     }
   }
@@ -714,69 +1117,88 @@ function TitlePage({
     <>
       <section className="detail-hero">
         <div className="detail-bg">
-          <Art item={item} session={session} kind="backdrop" width={1600} eager backdropFallback />
+          <Poster card={card} session={session} kind="backdrop" width={1600} eager />
         </div>
         <div className="detail-poster">
-          <Art item={item} session={session} kind="primary" width={480} eager />
+          <Poster card={card} session={session} kind="primary" width={480} eager />
         </div>
         <div>
           <p className="eyebrow">{isAnime(item) ? 'Anime' : isSeries ? 'Serial' : 'Film'}</p>
           <h1>{item.Name}</h1>
           <div className="meta-line">
-            {item.CommunityRating ? <span className="rating">{item.CommunityRating.toFixed(1)}</span> : null}
-            {item.ProductionYear ? <span>{item.ProductionYear}</span> : null}
-            <span>
-              {isSeries
-                ? `${episodeCount(item) ?? episodes.length} episode`
-                : runtime(item.RunTimeTicks)}
-            </span>
-            {item.OfficialRating ? <span>{item.OfficialRating}</span> : null}
-            {item.Studios?.[0]?.Name ? <span>{item.Studios[0].Name}</span> : null}
-            {item.Genres?.length ? <span className="sep">· {item.Genres.join(' · ')}</span> : null}
+            {[
+              item.CommunityRating ? item.CommunityRating.toFixed(1) : '',
+              item.ProductionYear ? String(item.ProductionYear) : '',
+              isSeries
+                ? episodeCount(item)
+                  ? `${episodeCount(item)} episode`
+                  : ''
+                : runtime(item.RunTimeTicks),
+              item.OfficialRating ?? '',
+              item.Studios?.[0]?.Name ?? '',
+              ...(item.Genres ?? []),
+            ]
+              .filter(Boolean)
+              .map((part, index) => (
+                <span key={`${part}-${index}`} className={index === 0 ? 'rating' : undefined}>
+                  {index > 0 && <span className="sep">· </span>}
+                  {part}
+                </span>
+              ))}
           </div>
+          {item.Taglines?.[0] && <p className="tagline">“{item.Taglines[0]}”</p>}
           <p className="overview">{item.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
           <div className="actions">
-            <PlayButton
-              item={item}
-              session={session}
-              label={progressOf(item) > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
-            />
+            <span className="pill" data-state="available">
+              <IconAvailable /> Ada di Jellyfin
+            </span>
+            {play && (
+              <a className="btn btn-primary" href={play} target="_blank" rel="noreferrer">
+                {progressOf(item) > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+              </a>
+            )}
             <button
               type="button"
               className="btn"
               aria-pressed={Boolean(item.UserData?.IsFavorite)}
-              onClick={() => onFavorite(item)}
+              onClick={() => void onFavorite(item, !item.UserData?.IsFavorite)}
             >
-              {item.UserData?.IsFavorite ? 'Tersimpan' : 'Simpan'}
+              {item.UserData?.IsFavorite ? 'Tersimpan di Jellyfin' : 'Simpan ke favorit Jellyfin'}
             </button>
           </div>
-          <div className="status-row" role="group" aria-label="Status tonton">
-            {(
-              [
-                ['watching', 'Sedang ditonton'],
-                ['later', 'Tonton nanti'],
-                ['done', 'Selesai'],
-              ] as [TrackStatus, string][]
-            ).map(([key, label]) => (
+          <div className="status-row" role="group" aria-label="Status di Daftar">
+            {(['watching', 'later', 'done'] as TrackStatus[]).map((status) => (
               <button
-                key={key}
+                key={status}
                 type="button"
                 className="btn"
-                aria-pressed={track === key}
-                onClick={() => onTrack(item.Id, key)}
+                aria-pressed={tracked === status}
+                onClick={() => onStatus(card, status)}
               >
-                {label}
+                {STATUS_LABEL[status]}
               </button>
             ))}
           </div>
-          {session.kind === 'sample' && (
-            <p className="hint">
-              Mode contoh belum tersambung ke server, jadi tombol putar mengarah ke halaman hubungkan. Status tonton
-              tetap tersimpan di browser ini.
-            </p>
-          )}
         </div>
       </section>
+
+      <TrailerBlock session={session} providerIds={item.ProviderIds} type={card.type} name={item.Name} />
+
+      {actors.length > 0 && (
+        <section className="section" aria-label="Pemain">
+          <div className="section-head">
+            <h2>Pemain</h2>
+          </div>
+          <ul className="cast">
+            {actors.map((person) => (
+              <li key={`${person.Name}-${person.Role ?? ''}`}>
+                <strong>{person.Name}</strong>
+                {person.Role && <span>{person.Role}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {isSeries && (
         <>
@@ -802,15 +1224,7 @@ function TitlePage({
             </div>
           )}
           {state === 'error' && (
-            <EmptyState
-              title="Daftar episode gagal dimuat"
-              body={`Server menolak permintaan episode: ${error}`}
-              action={
-                <button type="button" className="btn" onClick={() => setState('idle')}>
-                  Muat ulang
-                </button>
-              }
-            />
+            <EmptyState title="Daftar episode gagal dimuat" body={`Server menolak permintaan episode: ${error}`} />
           )}
           {state === 'ready' && seasonEpisodes.length === 0 && (
             <EmptyState
@@ -823,7 +1237,7 @@ function TitlePage({
               {seasonEpisodes.map((episode) => (
                 <div key={episode.Id} className="episode" data-watched={episode.UserData?.Played === true}>
                   <div className="ep-thumb">
-                    <Art item={episode} session={session} kind="primary" width={320} />
+                    <Poster card={itemToCard({ ...episode, Type: 'Movie' })} session={session} kind="primary" width={320} />
                   </div>
                   <div className="ep-body">
                     <span className="ep-code mono">{epCode(episode)}</span>
@@ -836,11 +1250,9 @@ function TitlePage({
                       type="button"
                       className="ep-watched"
                       aria-pressed={episode.UserData?.Played === true}
-                      aria-label={
-                        episode.UserData?.Played
-                          ? `Tandai ${epCode(episode)} ${episode.Name} belum ditonton`
-                          : `Tandai ${epCode(episode)} ${episode.Name} sudah ditonton`
-                      }
+                      aria-label={`Tandai ${epCode(episode)} ${episode.Name} ${
+                        episode.UserData?.Played ? 'belum ditonton' : 'sudah ditonton'
+                      }`}
                       onClick={() => void toggleWatched(episode)}
                     >
                       {episode.UserData?.Played ? '✓' : '○'}
@@ -856,153 +1268,187 @@ function TitlePage({
   )
 }
 
-function Tracker({
-  track,
-  byId,
+function TrailerBlock({
   session,
-  onOpen,
-  onBrowse,
+  providerIds,
+  type,
+  name,
 }: {
-  track: Record<string, TrackStatus>
-  byId: Map<string, Item>
   session: Session
-  onOpen: (item: Item) => void
-  onBrowse: () => void
+  providerIds?: Record<string, string>
+  type: 'Movie' | 'Series'
+  name: string
 }) {
-  const buckets: [TrackStatus, string, string][] = [
-    ['watching', 'Sedang ditonton', 'Judul yang kamu tandai sedang berjalan.'],
-    ['later', 'Tonton nanti', 'Antrean yang belum kamu mulai.'],
-    ['done', 'Selesai', 'Judul yang sudah kamu tandai tamat.'],
-  ]
-  const entries = Object.entries(track)
-    .map(([id, status]) => ({ item: byId.get(id), status }))
-    .filter((entry): entry is { item: Item; status: TrackStatus } => Boolean(entry.item))
+  const [trailer, setTrailer] = useState<{ name: string; url: string } | undefined>(undefined)
+  const [playing, setPlaying] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchTrailer(session, providerIds, type).then((found) => {
+      if (!cancelled) setTrailer(found)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [session, providerIds, type])
+
+  if (!trailer) return null
 
   return (
-    <>
-      <div className="page-head">
-        <h1>Daftar saya</h1>
-        <p>
-          Status yang kamu pilih di halaman judul. Tersimpan di browser ini; status tonton dan favorit di server
-          tetap diurus Jellyfin.
-        </p>
+    <section className="section" aria-label="Trailer">
+      <div className="section-head">
+        <h2>Trailer</h2>
+        <span className="count">{trailer.name}</span>
       </div>
-      {entries.length === 0 && (
-        <EmptyState
-          title="Belum ada judul di daftar"
-          body="Buka satu judul, lalu pilih Sedang ditonton, Tonton nanti, atau Selesai. Daftar ini akan mengumpulkannya."
-          action={
-            <button type="button" className="btn btn-primary" onClick={onBrowse}>
-              Lihat daftar film
-            </button>
-          }
-        />
+      {playing ? (
+        <div className="trailer-frame">
+          <iframe
+            src={trailer.url}
+            title={`Trailer ${name}`}
+            width={960}
+            height={540}
+            allow="accelerometer; encrypted-media; picture-in-picture"
+            allowFullScreen
+            loading="lazy"
+          />
+        </div>
+      ) : (
+        <button type="button" className="btn" onClick={() => setPlaying(true)}>
+          Putar trailer
+        </button>
       )}
-      {buckets.map(([key, title, blurb]) => {
-        const list = entries.filter((e) => e.status === key).map((e) => e.item)
-        if (list.length === 0) return null
-        return (
-          <section key={key} className="bucket" aria-label={title}>
-            <div className="bucket-head">
-              <h2>{title}</h2>
-              <span className="count">{list.length} judul</span>
-            </div>
-            <p className="empty-inline" style={{ marginTop: -6, marginBottom: 12 }}>
-              {blurb}
-            </p>
-            <div className="rail" data-shape="poster">
-              {list.map((item) => (
-                <Card key={item.Id} item={item} session={session} shape="poster" onOpen={onOpen} />
-              ))}
-            </div>
-          </section>
-        )
-      })}
-    </>
+    </section>
   )
 }
 
-function Search({
-  q,
-  items,
+function CatalogPage({
   session,
-  onOpen,
-  onSubmit,
+  library,
+  entryKey,
+  entryName,
+  trackOf,
+  onStatus,
 }: {
-  q: string
-  items: Item[]
   session: Session
-  onOpen: (item: Item) => void
-  onSubmit: (q: string) => void
+  library: Item[]
+  entryKey: string
+  entryName: string
+  trackOf: (key: string) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus) => void
 }) {
-  const [value, setValue] = useState(q)
-  useEffect(() => setValue(q), [q])
-  const results = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    if (!needle) return []
-    return items.filter(
-      (item) =>
-        item.Name.toLowerCase().includes(needle) ||
-        item.Genres?.some((g) => g.toLowerCase().includes(needle)) ||
-        item.SeriesName?.toLowerCase().includes(needle),
+  const [entry, setEntry] = useState<CatalogEntry | undefined>(undefined)
+  const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (session.kind !== 'jellyfin' || !entryName) {
+      setState('missing')
+      return
+    }
+    let cancelled = false
+    setState('loading')
+    void findCatalogEntry(session, library, entryKey, entryName)
+      .then((found) => {
+        if (cancelled) return
+        if (found) {
+          setEntry(found)
+          setState('ready')
+        } else {
+          setState('missing')
+        }
+      })
+      .catch((err: Error) => {
+        if (cancelled) return
+        setError(err.message)
+        setState('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [session, library, entryKey, entryName])
+
+  if (state === 'loading') {
+    return (
+      <div className="section" aria-live="polite">
+        <div className="skeleton" style={{ height: 220 }} />
+      </div>
     )
-  }, [items, q])
+  }
+
+  if (state === 'error') {
+    return <EmptyState title="Gagal memuat data judul" body={`Server menjawab dengan galat: ${error}`} />
+  }
+
+  if (state === 'missing' || !entry) {
+    return (
+      <EmptyState
+        title="Data judul tidak tersedia lagi"
+        body="Halaman ini butuh nama judul di alamatnya. Cari ulang judulnya di Jelajah, lalu buka dari hasil pencarian."
+        action={
+          <a className="btn btn-primary" href="#/jelajah">
+            Buka Jelajah
+          </a>
+        }
+      />
+    )
+  }
+
+  const card = entryToCard(entry)
+  const tracked = trackOf(card.key)
 
   return (
     <>
-      <div className="page-head">
-        <h1>Pencarian</h1>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            onSubmit(value.trim())
-          }}
-          style={{ display: 'flex', gap: 8, marginTop: 16, maxWidth: 480 }}
-        >
-          <label className="sr-only" htmlFor="search-page">
-            Cari judul
-          </label>
-          <input
-            id="search-page"
-            type="search"
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            placeholder="Judul, genre, atau nama serial"
-            style={{
-              flex: 1,
-              height: 42,
-              padding: '0 12px',
-              borderRadius: 6,
-              border: '1px solid var(--line)',
-              background: 'var(--ink-1)',
-              color: 'var(--text)',
-              font: '14px var(--font)',
-            }}
-          />
-          <button type="submit" className="btn btn-primary">
-            Cari
-          </button>
-        </form>
-      </div>
-      {q.trim() === '' ? (
-        <EmptyState
-          title="Ketik sesuatu untuk mulai"
-          body="Pencarian mencocokkan judul, genre, dan nama serial dari pustaka yang sedang dimuat."
-        />
-      ) : results.length === 0 ? (
-        <EmptyState
-          title={`Tidak ada hasil untuk "${q}"`}
-          body="Coba kata yang lebih pendek, atau periksa ejaan judulnya."
-        />
-      ) : (
-        <>
-          <div className="section-head" style={{ margin: '24px var(--gutter) 0' }}>
-            <h2>{results.length} hasil</h2>
-            <span className="count">untuk “{q}”</span>
+      <section className="detail-hero">
+        <div className="detail-bg">
+          <Poster card={card} session={session} kind="backdrop" width={1600} eager />
+        </div>
+        <div className="detail-poster">
+          <Poster card={card} session={session} kind="primary" width={480} eager />
+        </div>
+        <div>
+          <p className="eyebrow">{entry.anime ? 'Anime' : entry.type === 'Series' ? 'Serial' : 'Film'} · {entry.source}</p>
+          <h1>{entry.name}</h1>
+          <div className="meta-line">
+            {[entry.year ? String(entry.year) : '', ...Object.entries(entry.providerIds).map(([k, v]) => `${k} ${v}`)]
+              .filter(Boolean)
+              .map((part, index) => (
+                <span key={`${part}-${index}`}>
+                  {index > 0 && <span className="sep">· </span>}
+                  {part}
+                </span>
+              ))}
           </div>
-          <Grid items={results} session={session} onOpen={onOpen} />
-        </>
-      )}
+          <p className="overview">{entry.overview ?? 'Sumber katalog tidak menyertakan sinopsis untuk judul ini.'}</p>
+          <div className="actions">
+            <span className="pill" data-state={entry.availability}>
+              {entry.availability === 'available' ? <IconAvailable /> : <IconMissing />}
+              {entry.availability === 'available' ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}
+            </span>
+            <a className="btn" href="#/">
+              Kembali ke Jelajah
+            </a>
+          </div>
+          <div className="status-row" role="group" aria-label="Status di Daftar">
+            {(['watching', 'later', 'done'] as TrackStatus[]).map((status) => (
+              <button
+                key={status}
+                type="button"
+                className="btn"
+                aria-pressed={tracked === status}
+                onClick={() => onStatus(card, status)}
+              >
+                {STATUS_LABEL[status]}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            Berkasnya belum ada di Jellyfin. Taruh berkas di folder media lalu pindai ulang library, dan judul ini
+            akan muncul di Perpustakaan dengan poster serta sinopsis yang sama.
+          </p>
+        </div>
+      </section>
+
+      <TrailerBlock session={session} providerIds={entry.providerIds} type={entry.type} name={entry.name} />
     </>
   )
 }
@@ -1011,12 +1457,12 @@ function Connect({
   session,
   configuredPublicUrl,
   onDone,
-  onSample,
+  onOffline,
 }: {
   session: Session
   configuredPublicUrl: string
   onDone: (session: Session) => void
-  onSample: () => void
+  onOffline: () => void
 }) {
   const [base, setBase] = useState(session.kind === 'jellyfin' ? session.base : 'http://localhost:8096')
   const [username, setUsername] = useState('')
@@ -1066,8 +1512,8 @@ function Connect({
         <h1>Hubungkan Jellyfin</h1>
         <p>
           {session.kind === 'jellyfin'
-            ? `Sedang terhubung ke ${session.base} sebagai ${session.userName}. Sambungan ini biasanya sudah diatur script install, jadi halaman ini hanya perlu dibuka kalau mau mengganti server atau akun.`
-            : 'Reelbase hanya membaca katalog. Pemutaran tetap dibuka di antarmuka Jellyfin milikmu, jadi tidak ada transcoding atau pemutar kedua yang berjalan di sini.'}
+            ? `Sedang terhubung ke ${session.base} sebagai ${session.userName}. Halaman ini hanya perlu dibuka kalau mau mengganti server atau akun.`
+            : 'Reelbase membaca katalog dari Jellyfin dan memutar lewat Jellyfin. Tidak ada pemutar kedua di sini.'}
         </p>
       </div>
       <div className="panel" style={{ marginTop: 22 }}>
@@ -1091,12 +1537,7 @@ function Connect({
           </label>
 
           <div className="status-row" role="group" aria-label="Cara masuk" style={{ marginBottom: 16 }}>
-            <button
-              type="button"
-              className="btn"
-              aria-pressed={mode === 'login'}
-              onClick={() => setMode('login')}
-            >
+            <button type="button" className="btn" aria-pressed={mode === 'login'} onClick={() => setMode('login')}>
               Nama pengguna
             </button>
             <button type="button" className="btn" aria-pressed={mode === 'key'} onClick={() => setMode('key')}>
@@ -1144,27 +1585,22 @@ function Connect({
               {busy ? 'Menghubungkan…' : 'Hubungkan'}
             </button>
             {session.kind !== 'jellyfin' && (
-              <button type="button" className="btn" onClick={onSample}>
-                Pakai mode contoh
+              <button type="button" className="btn" onClick={onOffline}>
+                Tetap luring
               </button>
             )}
           </div>
         </form>
         {session.kind === 'jellyfin' && (
           <div className="actions" style={{ marginTop: 14 }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={onSample}
-            >
-              Putuskan dan pakai mode contoh
+            <button type="button" className="btn" onClick={onOffline}>
+              Putuskan sambungan
             </button>
           </div>
         )}
         <p className="hint">
           Script install menaruh akun Jellyfin di <code>reelbase.config.json</code>, jadi app masuk sendiri tanpa
-          form ini. Sesi lalu disimpan di <code>localStorage</code> browser. Kalau server memakai HTTPS dengan
-          sertifikat sendiri, buka dulu alamatnya di tab lain dan terima sertifikatnya.
+          form ini. Tambahkan <code>tmdbApiKey</code> di berkas itu untuk mengaktifkan trailer.
         </p>
       </div>
     </>

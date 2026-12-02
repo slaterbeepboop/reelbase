@@ -1,7 +1,27 @@
-import type { Item, Session } from './types'
-import { imageUrl } from './jellyfin'
+import type { CatalogEntry, Item, Session } from './types'
+import { imageUrl, playUrl } from './jellyfin'
+import type { TrackEntry, TrackStatus } from './store'
+import { IconAvailable, IconMissing, IconTracked, IconUntracked } from './icons'
 
-// Shokofin tags anime by genre; a plain library scan only leaves the folder name.
+/** What a card needs, whether the title is on disk or only in the catalogue. */
+export type CardData = {
+  key: string
+  name: string
+  type: 'Movie' | 'Series'
+  year?: number
+  availability: 'available' | 'missing'
+  localId?: string
+  imageUrl?: string
+  poster?: string
+  meta?: string
+  genres?: string[]
+  progress?: number
+  anime?: boolean
+  overview?: string
+  /** Local item, when there is one, so playback and progress can be read. */
+  item?: Item
+}
+
 export const isAnime = (item: Item) =>
   Boolean(
     item.Genres?.includes('Anime') ||
@@ -34,92 +54,196 @@ export const epCode = (item: Item) =>
       ? `E${String(item.IndexNumber).padStart(2, '0')}`
       : ''
 
-/** Neutral plate drawn from the item id, used when the server has no image. */
+export function itemToCard(item: Item): CardData {
+  const count = episodeCount(item)
+  const meta = [
+    item.ProductionYear,
+    item.Type === 'Series' ? (count ? `${count} episode` : '') : runtime(item.RunTimeTicks),
+    item.OfficialRating,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return {
+    key: item.Id,
+    name: item.Name,
+    type: item.Type === 'Movie' ? 'Movie' : 'Series',
+    year: item.ProductionYear,
+    availability: 'available',
+    localId: item.Id,
+    meta,
+    genres: item.Genres,
+    progress: progressOf(item),
+    anime: isAnime(item),
+    overview: item.Overview,
+    item,
+  }
+}
+
+export function entryToCard(entry: CatalogEntry): CardData {
+  return {
+    key: entry.key,
+    name: entry.name,
+    type: entry.type,
+    year: entry.year,
+    availability: entry.availability,
+    localId: entry.localId,
+    imageUrl: entry.imageUrl,
+    meta: [entry.year, entry.source].filter(Boolean).join(' · '),
+    anime: entry.anime,
+    overview: entry.overview,
+  }
+}
+
+/** Neutral plate drawn from a string, used when neither server nor catalogue has an image. */
 const plateColors = (seed: string): [string, string] => {
   let h = 0
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360
   return [`hsl(${h} 26% 26%)`, `hsl(${(h + 40) % 360} 30% 10%)`]
 }
 
-export function Art({
-  item,
+export function Poster({
+  card,
   session,
   kind,
   width,
   eager,
-  backdropFallback,
 }: {
-  item: Item
+  card: CardData
   session: Session
   kind: 'primary' | 'backdrop'
   width: number
   eager?: boolean
-  /** Use the poster as a blurred backdrop when the server has no backdrop image. */
-  backdropFallback?: boolean
 }) {
-  const src = imageUrl(item, session, kind, width)
+  const height = kind === 'primary' ? Math.round(width * 1.5) : Math.round((width * 9) / 16)
+  const poster = card.item ? imageUrl(card.item, session, 'primary', width) : card.imageUrl
+  const backdrop = card.item ? imageUrl(card.item, session, 'backdrop', width) : undefined
+  // Wide frames want the landscape art; the catalogue only ever has posters.
+  const src = kind === 'backdrop' ? (backdrop ?? poster) : (poster ?? card.imageUrl)
+
   if (src) {
     return (
       <img
         src={src}
         alt=""
         width={width}
-        height={kind === 'primary' ? Math.round(width * 1.5) : Math.round((width * 9) / 16)}
+        height={height}
         loading={eager ? 'eager' : 'lazy'}
         fetchPriority={eager ? 'high' : 'auto'}
       />
     )
   }
-  if (kind === 'backdrop' && backdropFallback) {
-    const poster = imageUrl(item, session, 'primary', width)
-    if (poster) {
-      return <img src={poster} alt="" width={width} height={Math.round((width * 9) / 16)} loading="lazy" className="blurred" />
-    }
-  }
-  const [a, b] = item.Sample?.art ?? plateColors(item.Id)
+
+  const [a, b] = plateColors(card.key)
   return (
     <div className="plate" style={{ ['--plate-a' as string]: a, ['--plate-b' as string]: b }}>
-      <span className="plate-code">{item.Sample ? 'CONTOH' : 'TANPA GAMBAR'}</span>
-      <span className="plate-title">{item.Name}</span>
+      <span className="plate-title">{card.name}</span>
     </div>
   )
 }
 
+/** Two marks, no words: on disk (play or crossed cloud) and tracked (filled or hollow). */
+export function StatusMarks({ card, tracked }: { card: CardData; tracked?: TrackStatus }) {
+  const available = card.availability === 'available'
+  return (
+    <div className="marks">
+      <span className="mark" data-kind={available ? 'available' : 'missing'}>
+        {available ? (
+          <IconAvailable title="Ada di Jellyfin" />
+        ) : (
+          <IconMissing title="Belum ada di Jellyfin" />
+        )}
+        <span className="sr-only">{available ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}</span>
+      </span>
+      <span className="mark" data-kind={tracked ? 'tracked' : 'untracked'}>
+        {tracked ? <IconTracked title="Ada di Daftar" /> : <IconUntracked title="Belum di Daftar" />}
+        <span className="sr-only">{tracked ? 'Ada di Daftar' : 'Belum di Daftar'}</span>
+      </span>
+    </div>
+  )
+}
+
+function TrackButton({
+  card,
+  tracked,
+  onTrack,
+  label = 'Tambah ke Daftar',
+}: {
+  card: CardData
+  tracked: TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  label?: string
+}) {
+  return (
+    <button
+      type="button"
+      className="card-action"
+      aria-pressed={Boolean(tracked)}
+      onClick={() => onTrack(card)}
+      title={tracked ? 'Sudah ada di Daftar, klik untuk mengubah status' : label}
+    >
+      {tracked ? 'Di Daftar' : label}
+    </button>
+  )
+}
+
 export function Card({
-  item,
+  card,
   session,
   shape = 'wide',
+  tracked,
+  onTrack,
   onOpen,
 }: {
-  item: Item
+  card: CardData
   session: Session
   shape?: 'wide' | 'poster'
-  onOpen: (item: Item) => void
+  tracked?: TrackStatus
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
 }) {
-  const progress = progressOf(item)
-  const count = episodeCount(item)
-  const sub = [
-    item.ProductionYear,
-    item.Type === 'Series' ? (count ? `${count} episode` : '') : runtime(item.RunTimeTicks),
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const href = card.localId ? `#/judul/${card.localId}` : `#/katalog/${card.key}?n=${encodeURIComponent(card.name)}`
+  const play = card.item ? playUrl(session, card.item) : undefined
 
   return (
-    <button type="button" className="card" data-shape={shape} onClick={() => onOpen(item)}>
+    <article className="card" data-shape={shape} data-availability={card.availability}>
       <div className="card-frame">
-        <Art item={item} session={session} kind="primary" width={shape === 'poster' ? 360 : 640} />
-        {progress > 0 && (
+        <Poster
+          card={card}
+          session={session}
+          kind={shape === 'poster' ? 'primary' : 'backdrop'}
+          width={shape === 'poster' ? 360 : 640}
+        />
+        {card.progress ? (
           <div className="card-progress" aria-hidden="true">
-            <span style={{ width: `${progress}%` }} />
+            <span style={{ width: `${card.progress}%` }} />
           </div>
-        )}
+        ) : null}
+        <StatusMarks card={card} tracked={tracked} />
+        <a className="card-hit" href={href} aria-label={`${card.name}, lihat detail`} />
+        <div className="card-hover">
+          <div className="card-hover-actions">
+            {play ? (
+              <a className="card-action primary" href={play} target="_blank" rel="noreferrer">
+                Putar
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className="card-action"
+              aria-pressed={Boolean(tracked)}
+              onClick={() => onTrack(card)}
+              aria-label={tracked ? `Hapus ${card.name} dari Daftar` : `Tambah ${card.name} ke Daftar`}
+            >
+              {tracked ? <IconTracked /> : <IconUntracked />}
+            </button>
+            <button type="button" className="card-action" onClick={() => onOpen(card)} aria-label={`Detail ${card.name}`}>
+              Detail
+            </button>
+          </div>
+        </div>
       </div>
-      <div className="card-caption">
-        <div className="name">{item.Name}</div>
-        <div className="sub">{sub}</div>
-      </div>
-    </button>
+    </article>
   )
 }
 
@@ -127,18 +251,22 @@ export function Rail({
   title,
   count,
   shape = 'wide',
-  items,
+  cards,
   session,
+  trackOf,
+  onTrack,
   onOpen,
 }: {
   title: string
   count?: string
   shape?: 'wide' | 'poster'
-  items: Item[]
+  cards: CardData[]
   session: Session
-  onOpen: (item: Item) => void
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
 }) {
-  if (items.length === 0) return null
+  if (cards.length === 0) return null
   return (
     <section className="section" aria-label={title}>
       <div className="section-head">
@@ -146,19 +274,49 @@ export function Rail({
         {count && <span className="count">{count}</span>}
       </div>
       <div className="rail" data-shape={shape}>
-        {items.map((item) => (
-          <Card key={item.Id} item={item} session={session} shape={shape} onOpen={onOpen} />
+        {cards.map((card) => (
+          <Card
+            key={card.key}
+            card={card}
+            session={session}
+            shape={shape}
+            tracked={trackOf(card.key)}
+            onTrack={onTrack}
+            onOpen={onOpen}
+          />
         ))}
       </div>
     </section>
   )
 }
 
-export function Grid({ items, session, onOpen }: { items: Item[]; session: Session; onOpen: (item: Item) => void }) {
+export function CardGrid({
+  cards,
+  session,
+  shape = 'poster',
+  trackOf,
+  onTrack,
+  onOpen,
+}: {
+  cards: CardData[]
+  session: Session
+  shape?: 'wide' | 'poster'
+  trackOf: (key: string) => TrackStatus | undefined
+  onTrack: (card: CardData) => void
+  onOpen: (card: CardData) => void
+}) {
   return (
-    <div className="card-grid">
-      {items.map((item) => (
-        <Card key={item.Id} item={item} session={session} shape="poster" onOpen={onOpen} />
+    <div className="card-grid" data-shape={shape}>
+      {cards.map((card) => (
+        <Card
+          key={card.key}
+          card={card}
+          session={session}
+          shape={shape}
+          tracked={trackOf(card.key)}
+          onTrack={onTrack}
+          onOpen={onOpen}
+        />
       ))}
     </div>
   )
@@ -187,4 +345,19 @@ export function RailSkeleton() {
       </div>
     </section>
   )
+}
+
+export function trackFromCard(card: CardData, status: TrackStatus): TrackEntry {
+  return {
+    key: card.key,
+    status,
+    name: card.name,
+    type: card.type,
+    year: card.year,
+    imageUrl: card.imageUrl,
+    genres: card.genres,
+    localId: card.localId,
+    anime: card.anime,
+    addedAt: Date.now(),
+  }
 }
