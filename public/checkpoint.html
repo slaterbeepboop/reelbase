@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reelbase · checkpoint galeri</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        background: #0a0a0d;
+        color: #f3f3f6;
+        font-family: 'Archivo', system-ui, sans-serif;
+      }
+      .wrap { padding: 28px 32px 64px; max-width: 1180px; }
+      h1 { font-size: 26px; letter-spacing: -0.02em; margin: 0 0 6px; }
+      .lede { color: #a5a5b3; font-size: 15px; line-height: 1.6; max-width: 74ch; margin: 0 0 28px; }
+      .lede code { font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 3px; }
+      .option {
+        border: 1px solid rgba(255,255,255,.12);
+        border-radius: 8px;
+        padding: 20px;
+        margin-bottom: 22px;
+        background: #121217;
+      }
+      .option[data-picked='true'] { border-color: #7de2c3; }
+      .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+      .tag {
+        font-family: 'IBM Plex Mono', monospace;
+        font-size: 11px;
+        letter-spacing: .1em;
+        text-transform: uppercase;
+        color: #7de2c3;
+      }
+      h2 { font-size: 18px; margin: 0; letter-spacing: -0.01em; }
+      .why { color: #a5a5b3; font-size: 14px; line-height: 1.6; margin: 6px 0 16px; max-width: 78ch; }
+      .shots { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+      figure { margin: 0; }
+      figcaption { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #a5a5b3; margin-bottom: 6px; }
+      iframe { border: 1px solid rgba(255,255,255,.12); border-radius: 6px; background: #000; display: block; width: 100%; }
+      .pick {
+        display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px;
+        border-radius: 6px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.06);
+        color: #f3f3f6; font: 600 13px 'Archivo', sans-serif; cursor: pointer; text-decoration: none;
+      }
+      .pick:hover { background: rgba(255,255,255,.12); }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+      .note { color: #a5a5b3; font-size: 13px; line-height: 1.6; margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Checkpoint galeri</h1>
+      <p class="lede">
+        Tiga cara mengisi galeri. Semuanya sudah jalan dan bisa dibuka langsung. Semua kartu membawa dua tanda di
+        pojok kiri atas: <strong>ada atau belum ada di Jellyfin</strong>, dan <strong>sudah atau belum masuk Daftar</strong>.
+        Tidak ada teks status di kartu. Nama judul hanya muncul saat kursor di atas kartu.
+      </p>
+
+      <section class="option">
+        <div class="head"><span class="tag">A</span><h2>Rails</h2></div>
+        <p class="why">
+          Kartu 16:9 berjajar per baris, satu baris bisa di-scroll. Ini bahasa Netflix yang kamu minta dipertahankan:
+          judul rail di atas, kartu lebar, ruang kosong di kanan. Paling enak kalau judulnya banyak dan kamu suka
+          menyapu satu baris ke samping.
+        </p>
+        <div class="shots">
+          <figure>
+            <figcaption>TV · rails</figcaption>
+            <iframe src="/#/tv" height="420" title="Opsi A rails TV"></iframe>
+          </figure>
+        </div>
+        <div class="row"><a class="pick" href="/#/tv" target="_blank" rel="noreferrer">Buka opsi A penuh</a></div>
+      </section>
+
+      <section class="option">
+        <div class="head"><span class="tag">B</span><h2>Collage</h2></div>
+        <p class="why">
+          Mosaik rapat tanpa caption, jarak antar kartu 6px, sudut hampir tegak. Nama muncul di hover bersama tombol.
+          Paling padat dan paling mirip galeri: mata membaca gambar, bukan teks.
+        </p>
+        <div class="shots">
+          <figure>
+            <figcaption>TV · collage</figcaption>
+            <iframe src="/#/tv?l=collage" height="420" title="Opsi B collage TV"></iframe>
+          </figure>
+        </div>
+        <div class="row"><a class="pick" href="/#/tv?l=collage" target="_blank" rel="noreferrer">Buka opsi B penuh</a></div>
+      </section>
+
+      <section class="option">
+        <div class="head"><span class="tag">C</span><h2>Rails untuk yang ada, collage untuk sisanya</h2></div>
+        <p class="why">
+          Bagian atas: yang berkasnya ada di Jellyfin, disusun sebagai rail supaya terasa seperti perpustakaan.
+          Bagian bawah: yang cuma masuk Daftar, disusun rapat sebagai mosaik kecil supaya jelas ini belum nyata.
+          Pemisahan lewat kepadatan, bukan lewat judul seksi besar.
+        </p>
+        <div class="shots">
+          <figure>
+            <figcaption>Film · rails</figcaption>
+            <iframe src="/#/film" height="300" title="Opsi C bagian rails"></iframe>
+          </figure>
+          <figure>
+            <figcaption>Anime · collage</figcaption>
+            <iframe src="/#/anime?l=collage" height="300" title="Opsi C bagian collage"></iframe>
+          </figure>
+        </div>
+        <div class="row">
+          <a class="pick" href="/#/film" target="_blank" rel="noreferrer">Film</a>
+          <a class="pick" href="/#/anime?l=collage" target="_blank" rel="noreferrer">Anime collage</a>
+        </div>
+        <p class="note">Opsi C belum saya sambungkan sebagai satu halaman campuran. Kalau kamu pilih ini, saya kerjakan.</p>
+      </section>
+
+      <section class="option">
+        <div class="head"><span class="tag">?</span><h2>Yang masih terbuka</h2></div>
+        <p class="why">
+          Dua hal yang saya belum putuskan dan tidak mau menebak: (1) tanda status mana yang lebih dulu dibaca,
+          play atau bookmark; (2) apakah kartu tanpa poster sebaiknya tetap tampil sebagai kotak warna bernama,
+          atau disembunyikan sampai posternya ada. Kalau kamu tidak berkomentar, saya pakai yang sekarang:
+          play lalu bookmark, dan kotak warna tetap tampil.
+        </p>
+      </section>
+    </div>
+  </body>
+</html>
