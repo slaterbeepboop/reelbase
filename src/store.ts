@@ -24,7 +24,15 @@ export function readTrack(): TrackEntry[] {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((entry): entry is TrackEntry => Boolean(entry?.key && entry?.name && entry?.status))
+    const seen = new Set<string>()
+    // Same key twice is one bookmark. Different keys with the same name are kept: a
+    // remake and the original really are two titles.
+    return parsed.filter((entry): entry is TrackEntry => {
+      if (!entry?.key || !entry?.name || !entry?.status) return false
+      if (seen.has(entry.key)) return false
+      seen.add(entry.key)
+      return true
+    })
   } catch {
     return []
   }

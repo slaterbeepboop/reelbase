@@ -85,12 +85,3 @@ export const IconPlay = ({ title }: IconProps) => (
     <path d="M5 3.4 12 8l-7 4.6z" fill="currentColor" stroke="none" />
   </svg>
 )
-
-/** Info, for opening the detail page. */
-export const IconInfo = ({ title }: IconProps) => (
-  <svg {...svgProps} role="img">
-    {title && <title>{title}</title>}
-    <circle cx="8" cy="8" r="6" />
-    <path d="M8 7.4v3.8M8 5.1v.1" />
-  </svg>
-)

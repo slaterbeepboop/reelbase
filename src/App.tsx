@@ -12,7 +12,7 @@ import {
   setPlayed,
 } from './jellyfin'
 import { fetchTrailer, findCatalogEntry, searchCatalog } from './catalog'
-import { IconAvailable, IconDone, IconLater, IconMissing, IconWatching } from './icons'
+import { IconAvailable, IconDone, IconLater, IconMissing, IconPlay, IconTracked, IconUntracked, IconWatching } from './icons'
 import {
   Card,
   CardGrid,
@@ -20,7 +20,8 @@ import {
   Poster,
   Rail,
   RailSkeleton,
-  StatusMarks,
+  STATUS_LABEL,
+  StatusCycle,
   epCode,
   episodeCount,
   entryToCard,
@@ -43,6 +44,7 @@ import {
   type TrackStatus,
 } from './store'
 import { loadServerConfig } from './config'
+import { normalizeName } from './identity'
 
 type Kind = 'film' | 'tv' | 'anime'
 
@@ -77,12 +79,6 @@ const initialSession = (): Session => {
     return { ...saved, publicUrl: saved.publicUrl || saved.base }
   }
   return { kind: 'offline' }
-}
-
-const STATUS_LABEL: Record<TrackStatus, string> = {
-  watching: 'Sedang ditonton',
-  later: 'Tonton nanti',
-  done: 'Selesai',
 }
 
 export default function App() {
@@ -179,31 +175,65 @@ export default function App() {
     setTrack(next)
   }, [])
 
+  /**
+   * A bookmark can be found by key, or by name and year when it was saved before keys were
+   * unified. Mutating by key alone left the old entry behind and grew a duplicate.
+   */
+  const findEntry = useCallback(
+    (card: CardData) =>
+      track.find((entry) => entry.key === card.key) ??
+      track.find(
+        (entry) => normalizeName(entry.name) === normalizeName(card.name) && entry.year === card.year,
+      ),
+    [track],
+  )
+
   const toggleTrack = useCallback(
     (card: CardData) => {
-      const existing = track.find((entry) => entry.key === card.key)
+      const existing = findEntry(card)
       if (existing) {
-        persistTrack(track.filter((entry) => entry.key !== card.key))
+        persistTrack(track.filter((entry) => entry !== existing))
         return
       }
       persistTrack([{ ...trackFromCard(card, 'later') }, ...track])
     },
-    [persistTrack, track],
+    [findEntry, persistTrack, track],
   )
 
+  // Undefined clears the bookmark: the same control both sets and removes.
   const setStatus = useCallback(
-    (card: CardData, status: TrackStatus) => {
-      const existing = track.find((entry) => entry.key === card.key)
-      const next = existing
-        ? track.map((entry) => (entry.key === card.key ? { ...entry, status } : entry))
-        : [{ ...trackFromCard(card, status) }, ...track]
-      persistTrack(next)
+    (card: CardData, status: TrackStatus | undefined) => {
+      const existing = findEntry(card)
+      if (!status) {
+        if (existing) persistTrack(track.filter((entry) => entry !== existing))
+        return
+      }
+      if (!existing) {
+        persistTrack([{ ...trackFromCard(card, status) }, ...track])
+        return
+      }
+      // Rewrite the key as well, so the old identity heals instead of lingering.
+      persistTrack(
+        track.map((entry) =>
+          entry === existing ? { ...entry, key: card.key, status, localId: card.localId ?? entry.localId } : entry,
+        ),
+      )
     },
-    [persistTrack, track],
+    [findEntry, persistTrack, track],
   )
 
+  // Exact key first, then name and year: bookmarks saved before keys were unified still
+  // resolve, and a title keeps its status after a server rebuild changes its id.
   const trackOf = useCallback(
-    (key: string) => track.find((entry) => entry.key === key)?.status,
+    (key: string, name?: string, year?: number) => {
+      const exact = track.find((entry) => entry.key === key)
+      if (exact) return exact.status
+      if (!name) return undefined
+      const loose = track.find(
+        (entry) => normalizeName(entry.name) === normalizeName(name) && entry.year === year,
+      )
+      return loose?.status
+    },
     [track],
   )
 
@@ -261,7 +291,7 @@ export default function App() {
               library={items}
               query={route.q}
               trackOf={trackOf}
-              onTrack={toggleTrack}
+              onStatus={setStatus}
               onOpen={openCard}
             />
           ) : (
@@ -283,6 +313,7 @@ export default function App() {
             track={track}
             session={session}
             trackOf={trackOf}
+            onStatus={setStatus}
             onOpen={openCard}
           />
         )}
@@ -434,7 +465,7 @@ function Discovery({
   resume: Item[]
   session: Session
   configError: string
-  trackOf: (key: string) => TrackStatus | undefined
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
   onTrack: (card: CardData) => void
   onOpen: (card: CardData) => void
 }) {
@@ -569,14 +600,14 @@ function SearchResults({
   library,
   query,
   trackOf,
-  onTrack,
+  onStatus,
   onOpen,
 }: {
   session: Session
   library: Item[]
   query: string
-  trackOf: (key: string) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus | undefined) => void
   onOpen: (card: CardData) => void
 }) {
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -713,7 +744,7 @@ function SearchResults({
       )}
 
       {state === 'ready' && visible.length > 0 && (
-        <CardGrid cards={visible} session={session} trackOf={trackOf} onTrack={onTrack} onOpen={onOpen} />
+        <CardGrid cards={visible} session={session} trackOf={trackOf} onTrack={() => {}} onStatus={onStatus} onOpen={onOpen} />
       )}
     </>
   )
@@ -725,13 +756,15 @@ function Browse({
   track,
   session,
   trackOf,
+  onStatus,
   onOpen,
 }: {
   kind: Kind
   items: Item[]
   track: TrackEntry[]
   session: Session
-  trackOf: (key: string) => TrackStatus | undefined
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus | undefined) => void
   onOpen: (card: CardData) => void
 }) {
   const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
@@ -815,6 +848,7 @@ function Browse({
                     session={session}
                     shape="poster"
                     tracked={trackOf(card.key)}
+                    onStatus={onStatus}
                     onOpen={onOpen}
                   />
                 ))}
@@ -836,6 +870,7 @@ function Browse({
                     session={session}
                     shape="poster"
                     tracked={trackOf(card.key)}
+                    onStatus={onStatus}
                     onOpen={onOpen}
                   />
                 ))}
@@ -875,7 +910,7 @@ function TrackList({
   entries: TrackEntry[]
   library: Item[]
   session: Session
-  onStatus: (card: CardData, status: TrackStatus) => void
+  onStatus: (card: CardData, status: TrackStatus | undefined) => void
   onRemove: (key: string) => void
   onOpen: (card: CardData) => void
 }) {
@@ -908,7 +943,9 @@ function TrackList({
     }
   }
 
-  if (entries.length === 0) {
+  const unique = entries.filter((entry, index) => entries.findIndex((e) => e.key === entry.key) === index)
+
+  if (unique.length === 0) {
     return (
       <>
         <div className="page-head">
@@ -933,7 +970,7 @@ function TrackList({
         <h1>Daftar</h1>
       </div>
       {buckets.map((status) => {
-        const list = entries.filter((entry) => entry.status === status)
+        const list = unique.filter((entry) => entry.status === status)
         if (list.length === 0) return null
         return (
           <section key={status} className="shelf" aria-label={STATUS_LABEL[status]}>
@@ -954,22 +991,12 @@ function TrackList({
                       onTrack={() => onRemove(entry.key)}
                       onOpen={onOpen}
                     />
-                    <div className="track-move" role="group" aria-label={`Status untuk ${entry.name}`}>
-                      {buckets.map((option) => {
-                        const Icon = STATUS_ICON[option]
-                        return (
-                          <button
-                            key={option}
-                            type="button"
-                            className="status-btn"
-                            aria-pressed={status === option}
-                            aria-label={`${entry.name}: ${STATUS_LABEL[option]}`}
-                            onClick={() => onStatus(card, option)}
-                          >
-                            <Icon />
-                          </button>
-                        )
-                      })}
+                    <div className="track-move">
+                      <StatusCycle
+                        value={status}
+                        variant="compact"
+                        onChange={(next) => onStatus(card, next)}
+                      />
                     </div>
                   </div>
                 )
@@ -992,8 +1019,8 @@ function TitlePage({
 }: {
   item?: Item
   session: Session
-  trackOf: (key: string) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus) => void
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus | undefined) => void
   onFavorite: (item: Item, on: boolean) => Promise<void>
   onEpisodeWatched: (episode: Item, watched: boolean) => Promise<void>
 }) {
@@ -1071,7 +1098,12 @@ function TitlePage({
           <Poster card={card} session={session} kind="primary" width={480} eager />
         </div>
         <div>
-          <p className="eyebrow">{isAnime(item) ? 'Anime' : isSeries ? 'Serial' : 'Film'}</p>
+          <p className="eyebrow">
+            {isAnime(item) ? 'Anime' : isSeries ? 'Serial' : 'Film'}
+            <span className="eyebrow-state">
+              <IconAvailable /> Ada di Jellyfin
+            </span>
+          </p>
           <h1>{item.Name}</h1>
           <div className="meta-line">
             {[
@@ -1097,12 +1129,16 @@ function TitlePage({
           {item.Taglines?.[0] && <p className="tagline">“{item.Taglines[0]}”</p>}
           <p className="overview">{item.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
           <div className="actions">
-            <span className="pill" data-state="available">
-              <IconAvailable /> Ada di Jellyfin
-            </span>
             {play && (
-              <a className="btn btn-primary" href={play} target="_blank" rel="noreferrer">
-                {progressOf(item) > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+              <a
+                className="btn btn-primary"
+                href={play}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Putar ${item.Name} di Jellyfin`}
+              >
+                <IconPlay />
+                {progressOf(item) > 0 ? 'Lanjut tonton' : 'Putar'}
               </a>
             )}
             <button
@@ -1110,22 +1146,20 @@ function TitlePage({
               className="btn"
               aria-pressed={Boolean(item.UserData?.IsFavorite)}
               onClick={() => void onFavorite(item, !item.UserData?.IsFavorite)}
+              aria-label={
+                item.UserData?.IsFavorite
+                  ? `Hapus ${item.Name} dari favorit Jellyfin`
+                  : `Simpan ${item.Name} ke favorit Jellyfin`
+              }
+              title="Favorit Jellyfin, bukan Daftar di sini"
             >
-              {item.UserData?.IsFavorite ? 'Tersimpan di Jellyfin' : 'Simpan ke favorit Jellyfin'}
+              {item.UserData?.IsFavorite ? <IconTracked /> : <IconUntracked />}
+              Favorit
             </button>
           </div>
-          <div className="status-row" role="group" aria-label="Status di Daftar">
-            {(['watching', 'later', 'done'] as TrackStatus[]).map((status) => (
-              <button
-                key={status}
-                type="button"
-                className="btn"
-                aria-pressed={tracked === status}
-                onClick={() => onStatus(card, status)}
-              >
-                {STATUS_LABEL[status]}
-              </button>
-            ))}
+          <div className="status-field">
+            <span className="status-label">Di Daftar</span>
+            <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
           </div>
         </div>
       </section>
@@ -1281,8 +1315,8 @@ function CatalogPage({
   library: Item[]
   entryKey: string
   entryName: string
-  trackOf: (key: string) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus) => void
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
+  onStatus: (card: CardData, status: TrackStatus | undefined) => void
 }) {
   const [entry, setEntry] = useState<CatalogEntry | undefined>(undefined)
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading')
@@ -1354,7 +1388,13 @@ function CatalogPage({
           <Poster card={card} session={session} kind="primary" width={480} eager />
         </div>
         <div>
-          <p className="eyebrow">{entry.anime ? 'Anime' : entry.type === 'Series' ? 'Serial' : 'Film'} · {entry.source}</p>
+          <p className="eyebrow">
+            {entry.anime ? 'Anime' : entry.type === 'Series' ? 'Serial' : 'Film'} · {entry.source}
+            <span className="eyebrow-state" data-state={entry.availability}>
+              {entry.availability === 'available' ? <IconAvailable /> : <IconMissing />}
+              {entry.availability === 'available' ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}
+            </span>
+          </p>
           <h1>{entry.name}</h1>
           <div className="meta-line">
             {[entry.year ? String(entry.year) : '', ...Object.entries(entry.providerIds).map(([k, v]) => `${k} ${v}`)]
@@ -1368,26 +1408,13 @@ function CatalogPage({
           </div>
           <p className="overview">{entry.overview ?? 'Sumber katalog tidak menyertakan sinopsis untuk judul ini.'}</p>
           <div className="actions">
-            <span className="pill" data-state={entry.availability}>
-              {entry.availability === 'available' ? <IconAvailable /> : <IconMissing />}
-              {entry.availability === 'available' ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}
-            </span>
             <a className="btn" href="#/">
               Kembali ke pencarian
             </a>
           </div>
-          <div className="status-row" role="group" aria-label="Status di Daftar">
-            {(['watching', 'later', 'done'] as TrackStatus[]).map((status) => (
-              <button
-                key={status}
-                type="button"
-                className="btn"
-                aria-pressed={tracked === status}
-                onClick={() => onStatus(card, status)}
-              >
-                {STATUS_LABEL[status]}
-              </button>
-            ))}
+          <div className="status-field">
+            <span className="status-label">Di Daftar</span>
+            <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
           </div>
           <p className="hint">
             Berkasnya belum ada di Jellyfin. Taruh berkas di folder media lalu pindai ulang library, dan judul ini

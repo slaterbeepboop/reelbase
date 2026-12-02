@@ -587,18 +587,18 @@ button:disabled,
   position: absolute;
   top: 6px;
   left: 6px;
-  z-index: 3;
+  z-index: 5;
   display: flex;
+  align-items: flex-start;
   gap: 4px;
-  pointer-events: none;
 }
 
 .mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   border-radius: 3px;
   background: rgba(10, 10, 13, 0.72);
   color: #e8e8ef;
@@ -620,12 +620,29 @@ button:disabled,
   color: rgba(255, 255, 255, 0.55);
 }
 
+.mark-btn {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mark-btn:hover {
+  background: rgba(30, 30, 38, 0.95);
+  color: var(--text);
+}
+
+.mark-btn[data-kind='available']:hover {
+  color: var(--anime);
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 42px;
+  padding: 0 12px;
   border-radius: 4px;
   border: 1px solid var(--line);
   background: var(--ink-1);
@@ -732,7 +749,9 @@ button:disabled,
 
 .card-hover-actions {
   display: flex;
+  align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .card-action {
@@ -781,6 +800,82 @@ button:disabled,
   .card-hover {
     display: none;
   }
+}
+
+
+/* One choice, one control: the three states share a border instead of floating apart. */
+
+.status-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.status-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.seg-btn:first-child {
+  border-left: 0;
+}
+
+.seg-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+
+.seg-btn[aria-pressed='true'] {
+  background: rgba(125, 226, 195, 0.14);
+  color: var(--anime);
+}
+
+.seg-btn svg {
+  flex: none;
+}
+
+.seg[data-variant='compact'] {
+  border-radius: 4px;
+}
+
+.seg[data-variant='compact'] .seg-btn {
+  min-height: 30px;
+  min-width: 25px;
+  padding: 0;
+}
+
+.seg[data-variant='compact'] .seg-btn svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* grid page */
@@ -1518,4 +1613,119 @@ button:disabled,
   font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Availability sits with the label, not in the button row where it read as a dead button. */
+.eyebrow-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line-strong);
+  color: var(--anime);
+  letter-spacing: 0.06em;
+}
+
+.eyebrow-state[data-state='missing'] {
+  color: var(--muted);
+}
+
+/* Buttons in the detail hero share one height and one gap. */
+.detail-hero .actions {
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.detail-hero .actions .btn {
+  gap: 8px;
+}
+
+/* The status cycle: one button, current state on its face, next state on press. */
+
+.cycle {
+  position: relative;
+  display: inline-flex;
+}
+
+.cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cycle-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.cycle[data-state='later'] .cycle-btn,
+.cycle[data-state='watching'] .cycle-btn,
+.cycle[data-state='done'] .cycle-btn {
+  border-color: rgba(125, 226, 195, 0.5);
+  color: var(--anime);
+  background: rgba(125, 226, 195, 0.1);
+}
+
+.cycle[data-variant='compact'] .cycle-btn {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(10, 10, 13, 0.72);
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.cycle[data-variant='compact'] .cycle-btn:hover {
+  background: rgba(30, 30, 38, 0.95);
+  color: var(--text);
+}
+
+.cycle[data-variant='compact'][data-state='later'] .cycle-btn,
+.cycle[data-variant='compact'][data-state='watching'] .cycle-btn,
+.cycle[data-variant='compact'][data-state='done'] .cycle-btn {
+  background: rgba(10, 10, 13, 0.72);
+  color: var(--film);
+}
+
+.cycle-toast {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 6;
+  padding: 5px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: rgba(10, 10, 13, 0.96);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-3px);
+  pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.cycle-toast[data-visible='true'] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cycle-toast {
+    transform: none;
+  }
 }

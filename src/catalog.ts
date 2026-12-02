@@ -1,5 +1,6 @@
 import type { CatalogEntry, Item, Session } from './types'
 import { request } from './jellyfin'
+import { normalizeName, titleKey } from './identity'
 
 /**
  * Only these two providers are used. OMDb answers every query with near-matches and
@@ -10,20 +11,11 @@ const KEPT_PROVIDERS = new Set(['TheMovieDb', 'AniDB'])
 /** Providers whose results are anime. AniDB is the one the install script adds. */
 const ANIME_PROVIDERS = new Set(['AniDB', 'AniList', 'AniSearch'])
 
-const PROVIDER_ORDER = ['Tmdb', 'AniDB', 'Tvdb', 'Imdb', 'AniList']
-
 /** RemoteSearch hands back /original/ artwork, which is far too heavy for a 150px card. */
 const sized = (url?: string): string | undefined => {
   if (!url) return undefined
   return url.replace('/t/p/original/', '/t/p/w342/')
 }
-
-const normalize = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
 
 type RemoteResult = {
   Name?: string
@@ -41,14 +33,6 @@ export const isAnimeItem = (item: Item) =>
       item.Path?.split('/').includes('Anime'),
   )
 
-const entryKey = (ids: Record<string, string>, name: string, year?: number) => {
-  for (const provider of PROVIDER_ORDER) {
-    const value = ids[provider]
-    if (value) return `${provider.toLowerCase()}:${value}`
-  }
-  return `name:${normalize(name)}${year ? `-${year}` : ''}`
-}
-
 /** Every local title that a catalogue entry could be, matched by provider id, then by name. */
 function localIndex(items: Item[]) {
   const byProvider = new Map<string, Item>()
@@ -57,8 +41,8 @@ function localIndex(items: Item[]) {
     for (const [provider, value] of Object.entries(item.ProviderIds ?? {})) {
       byProvider.set(`${provider.toLowerCase()}:${value}`, item)
     }
-    byName.set(`${normalize(item.Name)}|${item.ProductionYear ?? ''}`, item)
-    byName.set(normalize(item.Name), item)
+    byName.set(`${normalizeName(item.Name)}|${item.ProductionYear ?? ''}`, item)
+    byName.set(normalizeName(item.Name), item)
   }
   return { byProvider, byName }
 }
@@ -73,7 +57,7 @@ const matchLocal = (
     const hit = index.byProvider.get(`${provider.toLowerCase()}:${value}`)
     if (hit) return hit
   }
-  return index.byName.get(`${normalize(name)}|${year ?? ''}`) ?? index.byName.get(normalize(name))
+  return index.byName.get(`${normalizeName(name)}|${year ?? ''}`) ?? index.byName.get(normalizeName(name))
 }
 
 /**
@@ -110,11 +94,11 @@ export async function searchCatalog(
 
       const ids = result.ProviderIds ?? {}
       const year = result.ProductionYear
-      const groupKey = `${type}|${normalize(name)}|${year ?? ''}`
+      const groupKey = `${type}|${normalizeName(name)}|${year ?? ''}`
       const existing =
         grouped.get(groupKey) ??
         (year === undefined
-          ? [...grouped.values()].find((entry) => entry.type === type && normalize(entry.name) === normalize(name))
+          ? [...grouped.values()].find((entry) => entry.type === type && normalizeName(entry.name) === normalizeName(name))
           : undefined)
 
       if (existing) {
@@ -126,7 +110,7 @@ export async function searchCatalog(
       }
 
       grouped.set(groupKey, {
-        key: entryKey(ids, name, year),
+        key: titleKey(ids, name, year),
         name,
         type,
         year,
@@ -167,7 +151,27 @@ export async function searchCatalog(
     seen.anime = seen.anime || entry.anime
   }
 
-  return entries.sort((a, b) => {
+  // One provider id, one card. Two results can name the same title differently (a year, a
+  // subtitle) yet carry the same TMDb id; those are the same title, not two.
+  const byKey = new Map<string, CatalogEntry>()
+  for (const entry of entries) {
+    const seen = byKey.get(entry.key)
+    if (!seen) {
+      byKey.set(entry.key, entry)
+      continue
+    }
+    seen.overview = seen.overview ?? entry.overview
+    seen.imageUrl = seen.imageUrl ?? entry.imageUrl
+    seen.localId = seen.localId ?? entry.localId
+    seen.localItem = seen.localItem ?? entry.localItem
+    seen.anime = seen.anime || entry.anime
+    seen.providerIds = { ...entry.providerIds, ...seen.providerIds }
+    if (seen.availability === 'missing' && entry.availability === 'available') {
+      seen.availability = 'available'
+    }
+  }
+
+  return [...byKey.values()].sort((a, b) => {
     if (a.availability !== b.availability) return a.availability === 'available' ? -1 : 1
     return (b.year ?? 0) - (a.year ?? 0)
   })
@@ -181,7 +185,7 @@ export async function findCatalogEntry(
   name: string,
 ): Promise<CatalogEntry | undefined> {
   const entries = await searchCatalog(session, name, library)
-  return entries.find((entry) => entry.key === key) ?? entries.find((entry) => normalize(entry.name) === normalize(name))
+  return entries.find((entry) => entry.key === key) ?? entries.find((entry) => normalizeName(entry.name) === normalizeName(name))
 }
 
 export function trailerFor(session: Session, providerIds?: Record<string, string>): string | undefined {

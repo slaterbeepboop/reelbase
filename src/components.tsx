@@ -1,7 +1,18 @@
+import { useEffect, useRef, useState } from 'react'
 import type { CatalogEntry, Item, Session } from './types'
+import { titleKey } from './identity'
 import { imageUrl, playUrl } from './jellyfin'
 import type { TrackEntry, TrackStatus } from './store'
-import { IconAvailable, IconInfo, IconMissing, IconPlay, IconTracked, IconUntracked } from './icons'
+import {
+  IconAvailable,
+  IconDone,
+  IconLater,
+  IconMissing,
+  IconPlay,
+  IconTracked,
+  IconUntracked,
+  IconWatching,
+} from './icons'
 
 /** What a card needs, whether the title is on disk or only in the catalogue. */
 export type CardData = {
@@ -69,7 +80,9 @@ export function itemToCard(item: Item): CardData {
     .join(' · ')
 
   return {
-    key: item.Id,
+    // Provider id first: the same title bookmarked from search and from the detail page
+    // must be one entry, not two.
+    key: titleKey(item.ProviderIds, item.Name, item.ProductionYear, item.Id),
     name: item.Name,
     type: item.Type === 'Movie' ? 'Movie' : 'Series',
     year: item.ProductionYear,
@@ -149,22 +162,61 @@ export function Poster({
 }
 
 /** Two marks, no words: on disk (play or crossed cloud) and tracked (filled or hollow). */
-export function StatusMarks({ card, tracked }: { card: CardData; tracked?: TrackStatus }) {
+/**
+ * The card's only controls, in the top corner: what the file is, and where it stands.
+ * Play is the availability mark itself, so one glyph answers "can I watch this" and
+ * "watch it" at once. The bookmark beside it cycles through the three list states.
+ */
+export function CardControls({
+  card,
+  session,
+  tracked,
+  onTrack,
+  onStatus,
+}: {
+  card: CardData
+  session: Session
+  tracked?: TrackStatus
+  onTrack?: (card: CardData) => void
+  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
+}) {
+  const play = card.item ? playUrl(session, card.item) : undefined
   const available = card.availability === 'available'
+
   return (
     <div className="marks">
-      <span className="mark" data-kind={available ? 'available' : 'missing'}>
-        {available ? (
-          <IconAvailable title="Ada di Jellyfin" />
-        ) : (
-          <IconMissing title="Belum ada di Jellyfin" />
-        )}
-        <span className="sr-only">{available ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}</span>
-      </span>
-      <span className="mark" data-kind={tracked ? 'tracked' : 'untracked'}>
-        {tracked ? <IconTracked title="Ada di Daftar" /> : <IconUntracked title="Belum di Daftar" />}
-        <span className="sr-only">{tracked ? 'Ada di Daftar' : 'Belum di Daftar'}</span>
-      </span>
+      {play ? (
+        <a
+          className="mark mark-btn"
+          data-kind="available"
+          href={play}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Putar ${card.name} di Jellyfin`}
+          title="Putar di Jellyfin"
+        >
+          <IconPlay />
+        </a>
+      ) : (
+        <span className="mark" data-kind={available ? 'available' : 'missing'}>
+          {available ? <IconAvailable /> : <IconMissing />}
+          <span className="sr-only">{available ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}</span>
+        </span>
+      )}
+      {onStatus ? (
+        <StatusCycle value={tracked} variant="compact" onChange={(next) => onStatus(card, next)} />
+      ) : onTrack ? (
+        <button
+          type="button"
+          className="mark mark-btn"
+          data-kind={tracked ? 'tracked' : 'untracked'}
+          onClick={() => onTrack(card)}
+          aria-label={tracked ? `Hapus ${card.name} dari Daftar` : `Tambah ${card.name} ke Daftar`}
+          title={tracked ? 'Hapus dari Daftar' : 'Tambah ke Daftar'}
+        >
+          {tracked ? <IconTracked /> : <IconUntracked />}
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -199,15 +251,19 @@ export function Card({
   shape = 'poster',
   tracked,
   onTrack,
+  onStatus,
   onOpen,
 }: {
   card: CardData
   session: Session
   shape?: 'wide' | 'poster'
   tracked?: TrackStatus
-  /** Bookmarking lives on search results and detail pages, not on library galleries. */
+  /** Kept for the Daftar shelf, where a card removes its own row. */
   onTrack?: (card: CardData) => void
-  onOpen: (card: CardData) => void
+  /** When present, the top corner carries the status cycle. */
+  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
+  /** Kept so callers can pass one handler down; the frame is already a link. */
+  onOpen?: (card: CardData) => void
 }) {
   const href = card.localId ? `#/judul/${card.localId}` : `#/katalog/${card.key}?n=${encodeURIComponent(card.name)}`
   const play = card.item ? playUrl(session, card.item) : undefined
@@ -226,38 +282,17 @@ export function Card({
             <span style={{ width: `${card.progress}%` }} />
           </div>
         ) : null}
-        <StatusMarks card={card} tracked={tracked} />
+        <CardControls
+          card={card}
+          session={session}
+          tracked={tracked}
+          onTrack={onTrack}
+          onStatus={onStatus}
+        />
         <a className="card-hit" href={href} aria-label={`${card.name}, lihat detail`} />
         <div className="card-hover">
           <p className="card-title">{card.name}</p>
           {card.meta && <p className="card-meta">{card.meta}</p>}
-          <div className="card-hover-actions">
-            {play ? (
-              <a
-                className="card-action primary"
-                href={play}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Putar ${card.name} di Jellyfin`}
-              >
-                <IconPlay />
-              </a>
-            ) : null}
-            {onTrack && (
-              <button
-                type="button"
-                className="card-action"
-                aria-pressed={Boolean(tracked)}
-                onClick={() => onTrack(card)}
-                aria-label={tracked ? `Hapus ${card.name} dari Daftar` : `Tambah ${card.name} ke Daftar`}
-              >
-                {tracked ? <IconTracked /> : <IconUntracked />}
-              </button>
-            )}
-            <button type="button" className="card-action" onClick={() => onOpen(card)} aria-label={`Detail ${card.name}`}>
-              <IconInfo />
-            </button>
-          </div>
         </div>
       </div>
     </article>
@@ -272,6 +307,7 @@ export function Rail({
   session,
   trackOf,
   onTrack,
+  onStatus,
   onOpen,
 }: {
   title: string
@@ -279,8 +315,9 @@ export function Rail({
   shape?: 'wide' | 'poster'
   cards: CardData[]
   session: Session
-  trackOf: (key: string) => TrackStatus | undefined
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
   onTrack: (card: CardData) => void
+  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
   onOpen: (card: CardData) => void
 }) {
   if (cards.length === 0) return null
@@ -297,8 +334,9 @@ export function Rail({
             card={card}
             session={session}
             shape={shape}
-            tracked={trackOf(card.key)}
+            tracked={trackOf(card.key, card.name, card.year)}
             onTrack={onTrack}
+            onStatus={onStatus}
             onOpen={onOpen}
           />
         ))}
@@ -313,13 +351,15 @@ export function CardGrid({
   shape = 'poster',
   trackOf,
   onTrack,
+  onStatus,
   onOpen,
 }: {
   cards: CardData[]
   session: Session
   shape?: 'wide' | 'poster'
-  trackOf: (key: string) => TrackStatus | undefined
+  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
   onTrack: (card: CardData) => void
+  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
   onOpen: (card: CardData) => void
 }) {
   return (
@@ -330,12 +370,87 @@ export function CardGrid({
           card={card}
           session={session}
           shape={shape}
-          tracked={trackOf(card.key)}
+          tracked={trackOf(card.key, card.name, card.year)}
           onTrack={onTrack}
+          onStatus={onStatus}
           onOpen={onOpen}
         />
       ))}
     </div>
+  )
+}
+
+export const STATUS_LABEL: Record<TrackStatus, string> = {
+  watching: 'Sedang ditonton',
+  later: 'Tonton nanti',
+  done: 'Selesai',
+}
+
+const STATUS_ORDER: TrackStatus[] = ['watching', 'later', 'done']
+const STATUS_ICON = { watching: IconWatching, later: IconLater, done: IconDone }
+
+/** Press order: no bookmark, then the three states, then back to no bookmark. */
+const CYCLE: (TrackStatus | undefined)[] = [undefined, 'later', 'watching', 'done']
+
+const NEXT_LABEL: Record<string, string> = {
+  none: 'Tambah ke Daftar: Tonton nanti',
+  later: 'Tambah ke Daftar: Sedang ditonton',
+  watching: 'Tambah ke Daftar: Selesai',
+  done: 'Lepas dari Daftar',
+}
+
+/**
+ * One button that shows the current state and cycles through it. A row of three
+ * buttons asked the reader to parse a control before knowing the answer; this one
+ * answers first, and only changes when pressed.
+ */
+export function StatusCycle({
+  value,
+  onChange,
+  variant = 'full',
+}: {
+  value?: TrackStatus
+  onChange: (status: TrackStatus | undefined) => void
+  variant?: 'full' | 'compact'
+}) {
+  const [notice, setNotice] = useState<string | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearTimeout(timer.current)
+    },
+    [],
+  )
+
+  const index = CYCLE.indexOf(value)
+  const next = CYCLE[(index + 1) % CYCLE.length]
+  const Icon = value ? STATUS_ICON[value] : IconUntracked
+  const label = value ? STATUS_LABEL[value] : 'Belum di Daftar'
+
+  const press = () => {
+    onChange(next)
+    setNotice(next ? STATUS_LABEL[next] : 'Dilepas dari Daftar')
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setNotice(null), 2200)
+  }
+
+  return (
+    <span className="cycle" data-variant={variant} data-state={value ?? 'none'}>
+      <button
+        type="button"
+        className="cycle-btn"
+        onClick={press}
+        aria-label={`${label}. Tekan untuk ${next ? STATUS_LABEL[next].toLowerCase() : 'melepas dari Daftar'}.`}
+        title={NEXT_LABEL[value ?? 'none']}
+      >
+        <Icon />
+        {variant === 'full' && <span>{label}</span>}
+      </button>
+      <span className="cycle-toast" role="status" aria-live="polite" data-visible={notice !== null}>
+        {notice ?? ''}
+      </span>
+    </span>
   )
 }
 
