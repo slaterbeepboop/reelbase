@@ -10,6 +10,8 @@
   --anime: #7de2c3;
   --accent: var(--film);
   --radius: 6px;
+  /* One poster width everywhere: rail, collage, and search grid must match exactly. */
+  --poster-w: clamp(122px, 13.5vw, 172px);
   --gutter: clamp(16px, 3.6vw, 56px);
   --font: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
@@ -411,7 +413,7 @@ button:disabled,
 .rail {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: var(--rail-card, clamp(190px, 21vw, 288px));
+  grid-auto-columns: var(--rail-card, var(--poster-w));
   gap: clamp(10px, 1.2vw, 16px);
   overflow-x: auto;
   scroll-snap-type: x proximity;
@@ -423,7 +425,7 @@ button:disabled,
 }
 
 .rail[data-shape='poster'] {
-  --rail-card: clamp(122px, 13.5vw, 172px);
+  --rail-card: var(--poster-w);
 }
 
 .rail > * {
@@ -649,7 +651,8 @@ button:disabled,
 
 .collage {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, var(--poster-w));
+  justify-content: start;
   gap: 6px;
   padding: 6px var(--gutter) 0;
 }
@@ -843,13 +846,15 @@ button:disabled,
 
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, var(--poster-w));
+  justify-content: start;
   gap: clamp(14px, 1.8vw, 24px) clamp(10px, 1.4vw, 18px);
   padding: 20px var(--gutter) 0;
 }
 
 .card-grid[data-shape='poster'] {
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fill, var(--poster-w));
+  justify-content: start;
 }
 
 /* detail */
@@ -1339,11 +1344,11 @@ button:disabled,
   }
 
   .card-grid {
-    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    grid-template-columns: repeat(auto-fill, var(--poster-w));
   }
 
   .card-grid[data-shape='poster'] {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    grid-template-columns: repeat(auto-fill, var(--poster-w));
   }
 
   .ep-thumb {

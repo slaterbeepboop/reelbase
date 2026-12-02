@@ -22,6 +22,10 @@ export type CardData = {
   item?: Item
 }
 
+/** TMDb artwork arrives at /original/; a 172px card must not download 2000px. */
+export const posterUrl = (url?: string): string | undefined =>
+  url ? url.replace('/t/p/original/', '/t/p/w342/') : undefined
+
 export const isAnime = (item: Item) =>
   Boolean(
     item.Genres?.includes('Anime') ||
@@ -88,7 +92,7 @@ export function entryToCard(entry: CatalogEntry): CardData {
     year: entry.year,
     availability: entry.availability,
     localId: entry.localId,
-    imageUrl: entry.imageUrl,
+    imageUrl: posterUrl(entry.imageUrl),
     item: entry.localItem,
     meta: [entry.year, entry.source].filter(Boolean).join(' · '),
     anime: entry.anime,
@@ -117,10 +121,11 @@ export function Poster({
   eager?: boolean
 }) {
   const height = kind === 'primary' ? Math.round(width * 1.5) : Math.round((width * 9) / 16)
-  const poster = card.item ? imageUrl(card.item, session, 'primary', width) : card.imageUrl
+  const remote = posterUrl(card.imageUrl)
+  const poster = card.item ? imageUrl(card.item, session, 'primary', width) : remote
   const backdrop = card.item ? imageUrl(card.item, session, 'backdrop', width) : undefined
-  // Wide frames want the landscape art; the catalogue only ever has posters.
-  const src = kind === 'backdrop' ? (backdrop ?? poster) : (poster ?? card.imageUrl)
+  // Backdrops fall back to the poster: Jellyfin only keeps the poster for most titles.
+  const src = kind === 'backdrop' ? (backdrop ?? poster) : (poster ?? remote)
 
   if (src) {
     return (
@@ -366,7 +371,7 @@ export function trackFromCard(card: CardData, status: TrackStatus): TrackEntry {
     name: card.name,
     type: card.type,
     year: card.year,
-    imageUrl: card.imageUrl,
+    imageUrl: posterUrl(card.imageUrl),
     genres: card.genres,
     localId: card.localId,
     anime: card.anime,
