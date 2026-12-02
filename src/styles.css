@@ -181,8 +181,8 @@ button:disabled,
 }
 
 .search-field:focus-within {
-  border-color: var(--line-strong);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
 }
 
 .chip-connect {
@@ -968,8 +968,8 @@ button:disabled,
 
 .field input:focus {
   outline: none;
-  border-color: var(--line-strong);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.6);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
 }
 
 .field small {
