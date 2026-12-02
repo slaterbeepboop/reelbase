@@ -838,8 +838,8 @@ function TitlePage({
                       aria-pressed={episode.UserData?.Played === true}
                       aria-label={
                         episode.UserData?.Played
-                          ? `Tandai ${episode.Name} belum ditonton`
-                          : `Tandai ${episode.Name} sudah ditonton`
+                          ? `Tandai ${epCode(episode)} ${episode.Name} belum ditonton`
+                          : `Tandai ${epCode(episode)} ${episode.Name} sudah ditonton`
                       }
                       onClick={() => void toggleWatched(episode)}
                     >
