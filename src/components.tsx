@@ -1,19 +1,25 @@
 import type { Item, Session } from './types'
 import { imageUrl } from './jellyfin'
 
+// Shokofin tags anime by genre; a plain library scan only leaves the folder name.
 export const isAnime = (item: Item) =>
   Boolean(
     item.Genres?.includes('Anime') ||
-      (item.Genres?.includes('Animation') && item.ProductionLocations?.includes('Japan')),
+      (item.Genres?.includes('Animation') && item.ProductionLocations?.includes('Japan')) ||
+      item.Path?.split('/').includes('Anime'),
   )
 
 export const runtime = (ticks?: number) => {
   if (!ticks) return ''
   const minutes = Math.round(ticks / 600_000_000)
+  if (minutes < 1) return ''
   const h = Math.floor(minutes / 60)
   const m = minutes % 60
   return h > 0 ? `${h}j ${m}m` : `${m}m`
 }
+
+/** Jellyfin counts seasons in ChildCount and episodes in RecursiveItemCount. */
+export const episodeCount = (item: Item) => item.RecursiveItemCount ?? item.ChildCount
 
 export const progressOf = (item: Item) => {
   const p = item.UserData?.PlayedPercentage
@@ -41,12 +47,15 @@ export function Art({
   kind,
   width,
   eager,
+  backdropFallback,
 }: {
   item: Item
   session: Session
   kind: 'primary' | 'backdrop'
   width: number
   eager?: boolean
+  /** Use the poster as a blurred backdrop when the server has no backdrop image. */
+  backdropFallback?: boolean
 }) {
   const src = imageUrl(item, session, kind, width)
   if (src) {
@@ -60,6 +69,12 @@ export function Art({
         fetchPriority={eager ? 'high' : 'auto'}
       />
     )
+  }
+  if (kind === 'backdrop' && backdropFallback) {
+    const poster = imageUrl(item, session, 'primary', width)
+    if (poster) {
+      return <img src={poster} alt="" width={width} height={Math.round((width * 9) / 16)} loading="lazy" className="blurred" />
+    }
   }
   const [a, b] = item.Sample?.art ?? plateColors(item.Id)
   return (
@@ -82,7 +97,11 @@ export function Card({
   onOpen: (item: Item) => void
 }) {
   const progress = progressOf(item)
-  const sub = [item.ProductionYear, item.Type === 'Series' ? `${item.ChildCount ?? '?'} episode` : runtime(item.RunTimeTicks)]
+  const count = episodeCount(item)
+  const sub = [
+    item.ProductionYear,
+    item.Type === 'Series' ? (count ? `${count} episode` : '') : runtime(item.RunTimeTicks),
+  ]
     .filter(Boolean)
     .join(' · ')
 

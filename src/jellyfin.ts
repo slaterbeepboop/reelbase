@@ -3,7 +3,7 @@ import type { Item, Session } from './types'
 const CLIENT = 'Reelbase'
 const VERSION = '0.1.0'
 const FIELDS =
-  'Overview,Genres,ProductionLocations,ProductionYear,RunTimeTicks,ImageTags,BackdropImageTags,UserData,OfficialRating,CommunityRating,Studios,Status,ChildCount,PrimaryImageAspectRatio'
+  'Overview,Genres,Path,ProductionLocations,ProductionYear,RunTimeTicks,ImageTags,BackdropImageTags,UserData,OfficialRating,CommunityRating,Studios,Status,ChildCount,RecursiveItemCount,PrimaryImageAspectRatio'
 
 export const normalizeBase = (raw: string) => raw.trim().replace(/\/+$/, '')
 
@@ -11,7 +11,11 @@ const deviceId = () => {
   const key = 'reelbase.device'
   let id = localStorage.getItem(key)
   if (!id) {
-    id = crypto.randomUUID()
+    // crypto.randomUUID needs a secure context, and the app is often served over plain HTTP.
+    id =
+      typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     localStorage.setItem(key, id)
   }
   return id
@@ -40,20 +44,39 @@ async function request<T>(base: string, path: string, init: RequestInit & { toke
   return (await res.json()) as T
 }
 
-export async function login(base: string, username: string, password: string): Promise<Session> {
+export async function login(
+  base: string,
+  username: string,
+  password: string,
+  publicUrl?: string,
+): Promise<Session> {
   const url = normalizeBase(base)
   const data = await request<{ AccessToken: string; User: { Id: string; Name: string } }>(
     url,
     '/Users/AuthenticateByName',
     { method: 'POST', body: JSON.stringify({ Username: username, Pw: password }) },
   )
-  return { kind: 'jellyfin', base: url, token: data.AccessToken, userId: data.User.Id, userName: data.User.Name }
+  return {
+    kind: 'jellyfin',
+    base: url,
+    publicUrl: normalizeBase(publicUrl || url),
+    token: data.AccessToken,
+    userId: data.User.Id,
+    userName: data.User.Name,
+  }
 }
 
-export async function connectWithKey(base: string, apiKey: string): Promise<Session> {
+export async function connectWithKey(base: string, apiKey: string, publicUrl?: string): Promise<Session> {
   const url = normalizeBase(base)
   const me = await request<{ Id: string; Name: string }>(url, '/Users/Me', { token: apiKey })
-  return { kind: 'jellyfin', base: url, token: apiKey, userId: me.Id, userName: me.Name }
+  return {
+    kind: 'jellyfin',
+    base: url,
+    publicUrl: normalizeBase(publicUrl || url),
+    token: apiKey,
+    userId: me.Id,
+    userName: me.Name,
+  }
 }
 
 type ItemsResponse = { Items: Item[] }
@@ -145,10 +168,10 @@ export function imageUrl(item: Item, s: Session, kind: 'primary' | 'backdrop', w
 /** Playback stays in Jellyfin: we only hand over a deep link. */
 export function playUrl(s: Session, item: Item): string | undefined {
   if (s.kind !== 'jellyfin') return undefined
-  return `${s.base}/web/index.html#/details?id=${item.Id}`
+  return `${s.publicUrl}/web/index.html#/details?id=${item.Id}`
 }
 
 export function serverDashboardUrl(s: Session): string | undefined {
   if (s.kind !== 'jellyfin') return undefined
-  return `${s.base}/web/index.html#/dashboard/libraries`
+  return `${s.publicUrl}/web/index.html#/dashboard/libraries`
 }

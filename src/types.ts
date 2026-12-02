@@ -15,11 +15,15 @@ export type Item = {
   ProductionYear?: number
   RunTimeTicks?: number
   Genres?: string[]
+  /** Server-side file or folder path; used to spot the anime library. */
+  Path?: string
   ProductionLocations?: string[]
   OfficialRating?: string
   CommunityRating?: number
   Status?: string
   ChildCount?: number
+  /** Episodes under a series, counted recursively by the server. */
+  RecursiveItemCount?: number
   SeriesName?: string
   ParentIndexNumber?: number
   IndexNumber?: number
@@ -32,5 +36,14 @@ export type Item = {
 }
 
 export type Session =
-  | { kind: 'jellyfin'; base: string; token: string; userId: string; userName: string }
+  | {
+      kind: 'jellyfin'
+      /** API address the app calls, possibly a same-origin proxy such as /jellyfin. */
+      base: string
+      /** Address a human opens in a browser to play. */
+      publicUrl: string
+      token: string
+      userId: string
+      userName: string
+    }
   | { kind: 'sample' }

@@ -13,8 +13,21 @@ import {
   setFavorite,
   setPlayed,
 } from './jellyfin'
-import { Art, Card, EmptyState, Grid, Rail, RailSkeleton, epCode, isAnime, progressOf, runtime } from './components'
+import {
+  Art,
+  Card,
+  EmptyState,
+  Grid,
+  Rail,
+  RailSkeleton,
+  epCode,
+  episodeCount,
+  isAnime,
+  progressOf,
+  runtime,
+} from './components'
 import { clearSession, readRawSession, readTrack, saveSession, writeTrack, type TrackStatus } from './store'
+import { loadServerConfig } from './config'
 
 type Route =
   | { view: 'home' }
@@ -40,7 +53,10 @@ const go = (hash: string) => {
 
 const initialSession = (): Session => {
   const saved = readRawSession<Session>()
-  return saved?.kind === 'jellyfin' && saved.token ? saved : { kind: 'sample' }
+  if (saved?.kind === 'jellyfin' && saved.token) {
+    return { ...saved, publicUrl: saved.publicUrl || saved.base }
+  }
+  return { kind: 'sample' }
 }
 
 const kindLabel = (kind: Route & { view: 'browse' }) =>
@@ -52,9 +68,42 @@ export default function App() {
   const [resume, setResume] = useState<Item[]>([])
   const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
+  const [configError, setConfigError] = useState('')
+  const [booting, setBooting] = useState(session.kind !== 'jellyfin')
   const [route, setRoute] = useState<Route>(parseHash)
   const [track, setTrack] = useState<Record<string, TrackStatus>>(readTrack)
   const [query, setQuery] = useState('')
+
+  // The install script leaves credentials behind so nobody has to type a password here.
+  useEffect(() => {
+    if (session.kind === 'jellyfin') {
+      setBooting(false)
+      return
+    }
+    let cancelled = false
+    void loadServerConfig().then(async (config) => {
+      if (!config || cancelled) {
+        if (!cancelled) setBooting(false)
+        return
+      }
+      try {
+        const next = await login(config.baseUrl, config.username, config.password, config.publicUrl)
+        if (cancelled) return
+        saveSession(next)
+        setSession(next)
+      } catch (err) {
+        if (cancelled) return
+        setConfigError(
+          `Server di ${config.publicUrl ?? config.baseUrl} tidak bisa dipakai otomatis (${(err as Error).message}). Cek apakah Jellyfin hidup, atau hubungkan ulang manual.`,
+        )
+      } finally {
+        if (!cancelled) setBooting(false)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [session])
 
   useEffect(() => {
     const onHash = () => {
@@ -136,6 +185,7 @@ export default function App() {
     [patchItem, session],
   )
 
+  const busy = booting || load === 'loading'
   const byId = useMemo(() => new Map(items.map((i) => [i.Id, i])), [items])
   const films = useMemo(() => items.filter((i) => i.Type === 'Movie' && !isAnime(i)), [items])
   const series = useMemo(() => items.filter((i) => i.Type === 'Series' && !isAnime(i)), [items])
@@ -171,7 +221,7 @@ export default function App() {
       />
 
       <main className="page" id="main">
-        {load === 'loading' && route.view === 'home' && (
+        {busy && route.view === 'home' && (
           <>
             <div className="billboard" aria-hidden="true">
               <div className="billboard-media skeleton" />
@@ -181,7 +231,7 @@ export default function App() {
           </>
         )}
 
-        {load === 'error' && (
+        {!booting && load === 'error' && (
           <EmptyState
             title="Server Jellyfin tidak menjawab"
             body={`Panggilan ke ${session.kind === 'jellyfin' ? session.base : 'server'} gagal: ${error}`}
@@ -206,7 +256,7 @@ export default function App() {
           />
         )}
 
-        {load === 'ready' && route.view === 'home' && (
+        {!busy && load === 'ready' && route.view === 'home' && (
           <Home
             items={items}
             resume={resume}
@@ -215,12 +265,13 @@ export default function App() {
             anime={anime}
             genreRails={genreRails}
             session={session}
+            configError={configError}
             onOpen={(item) => go(`#/judul/${item.Id}`)}
             onPlay={onPlay}
           />
         )}
 
-        {load === 'ready' && route.view === 'browse' && (
+        {!busy && load === 'ready' && route.view === 'browse' && (
           <Browse
             kind={route.kind}
             title={kindLabel(route as Extract<Route, { view: 'browse' }>)}
@@ -231,7 +282,7 @@ export default function App() {
           />
         )}
 
-        {load === 'ready' && route.view === 'title' && (
+        {!busy && load === 'ready' && route.view === 'title' && (
           <TitlePage
             item={byId.get(route.id)}
             session={session}
@@ -246,7 +297,7 @@ export default function App() {
           />
         )}
 
-        {load === 'ready' && route.view === 'list' && (
+        {!busy && load === 'ready' && route.view === 'list' && (
           <Tracker
             track={track}
             byId={byId}
@@ -256,7 +307,7 @@ export default function App() {
           />
         )}
 
-        {load === 'ready' && route.view === 'search' && (
+        {!busy && load === 'ready' && route.view === 'search' && (
           <Search
             q={route.q}
             items={items}
@@ -364,6 +415,7 @@ function Home({
   anime,
   genreRails,
   session,
+  configError,
   onOpen,
   onPlay,
 }: {
@@ -374,6 +426,7 @@ function Home({
   anime: Item[]
   genreRails: { genre: string; items: Item[] }[]
   session: Session
+  configError: string
   onOpen: (item: Item) => void
   onPlay: (item: Item) => void
 }) {
@@ -402,23 +455,23 @@ function Home({
         <div className="notice">
           <strong>Mode contoh</strong>
           <p>
-            Judul, sinopsis, dan gambar di halaman ini fiktif, dipakai untuk pratinjau tata letak. Hubungkan
-            Jellyfin untuk melihat pustaka asli.
+            {configError ||
+              'Judul, sinopsis, dan gambar di halaman ini fiktif, dipakai untuk pratinjau tata letak. Hubungkan Jellyfin untuk melihat pustaka asli.'}
           </p>
           <a className="link-more" href="#/hubungkan">
-            Hubungkan Jellyfin
+            {configError ? 'Atur sambungan' : 'Hubungkan Jellyfin'}
           </a>
         </div>
       )}
 
       <section
         className="billboard"
-        data-flat={!imageUrl(featured, session, 'backdrop', 1600)}
+        data-flat={!imageUrl(featured, session, 'backdrop', 1600) && !imageUrl(featured, session, 'primary', 1600)}
         aria-label={`Sorotan: ${featured.Name}`}
       >
-        {imageUrl(featured, session, 'backdrop', 1600) && (
+        {!imageUrl(featured, session, 'backdrop', 1600) && !imageUrl(featured, session, 'primary', 1600) ? null : (
           <div className="billboard-media">
-            <Art item={featured} session={session} kind="backdrop" width={1600} eager />
+            <Art item={featured} session={session} kind="backdrop" width={1600} eager backdropFallback />
           </div>
         )}
         <div className="billboard-body">
@@ -427,15 +480,24 @@ function Home({
           </p>
           <h1>{featured.Name}</h1>
           <div className="meta-line">
-            {featured.CommunityRating ? <span className="rating">{featured.CommunityRating.toFixed(1)}</span> : null}
-            {featured.ProductionYear ? <span>{featured.ProductionYear}</span> : null}
-            <span>{featured.Type === 'Series' ? `${featured.ChildCount ?? '?'} episode` : runtime(featured.RunTimeTicks)}</span>
-            {featured.OfficialRating ? <span>{featured.OfficialRating}</span> : null}
-            {featured.Genres?.slice(0, 2).map((g) => (
-              <span key={g} className="sep">
-                · {g}
-              </span>
-            ))}
+            {[
+              featured.CommunityRating ? featured.CommunityRating.toFixed(1) : '',
+              featured.ProductionYear ? String(featured.ProductionYear) : '',
+              featured.Type === 'Series'
+                ? episodeCount(featured)
+                  ? `${episodeCount(featured)} episode`
+                  : ''
+                : runtime(featured.RunTimeTicks),
+              featured.OfficialRating ?? '',
+              ...(featured.Genres?.slice(0, 2) ?? []),
+            ]
+              .filter(Boolean)
+              .map((part, index) => (
+                <span key={`${part}-${index}`} className={index === 0 ? 'rating' : undefined}>
+                  {index > 0 && <span className="sep">· </span>}
+                  {part}
+                </span>
+              ))}
           </div>
           <p className="overview">{featured.Overview ?? 'Belum ada sinopsis di server.'}</p>
           <div className="actions">
@@ -650,7 +712,7 @@ function TitlePage({
     <>
       <section className="detail-hero">
         <div className="detail-bg">
-          <Art item={item} session={session} kind="backdrop" width={1600} eager />
+          <Art item={item} session={session} kind="backdrop" width={1600} eager backdropFallback />
         </div>
         <div className="detail-poster">
           <Art item={item} session={session} kind="primary" width={480} eager />
@@ -662,7 +724,9 @@ function TitlePage({
             {item.CommunityRating ? <span className="rating">{item.CommunityRating.toFixed(1)}</span> : null}
             {item.ProductionYear ? <span>{item.ProductionYear}</span> : null}
             <span>
-              {isSeries ? `${item.ChildCount ?? episodes.length} episode` : runtime(item.RunTimeTicks)}
+              {isSeries
+                ? `${episodeCount(item) ?? episodes.length} episode`
+                : runtime(item.RunTimeTicks)}
             </span>
             {item.OfficialRating ? <span>{item.OfficialRating}</span> : null}
             {item.Studios?.[0]?.Name ? <span>{item.Studios[0].Name}</span> : null}
@@ -978,8 +1042,9 @@ function Connect({
       <div className="page-head">
         <h1>Hubungkan Jellyfin</h1>
         <p>
-          Reelbase hanya membaca katalog. Pemutaran tetap dibuka di antarmuka Jellyfin milikmu, jadi tidak ada
-          transcoding atau pemutar kedua yang berjalan di sini.
+          {session.kind === 'jellyfin'
+            ? `Sedang terhubung ke ${session.base} sebagai ${session.userName}. Sambungan ini biasanya sudah diatur script install, jadi halaman ini hanya perlu dibuka kalau mau mengganti server atau akun.`
+            : 'Reelbase hanya membaca katalog. Pemutaran tetap dibuka di antarmuka Jellyfin milikmu, jadi tidak ada transcoding atau pemutar kedua yang berjalan di sini.'}
         </p>
       </div>
       <div className="panel" style={{ marginTop: 22 }}>
@@ -1056,9 +1121,24 @@ function Connect({
             </button>
           </div>
         </form>
+        {session.kind === 'jellyfin' && (
+          <div className="actions" style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                clearSession()
+                location.reload()
+              }}
+            >
+              Lupakan sesi di browser ini
+            </button>
+          </div>
+        )}
         <p className="hint">
-          Kunci sesi disimpan di <code>localStorage</code> browser ini. Kalau server memakai HTTPS dengan sertifikat
-          sendiri, buka dulu alamatnya di tab lain dan terima sertifikatnya sebelum menghubungkan.
+          Script install menaruh akun Jellyfin di <code>reelbase.config.json</code>, jadi app masuk sendiri tanpa
+          form ini. Sesi lalu disimpan di <code>localStorage</code> browser. Kalau server memakai HTTPS dengan
+          sertifikat sendiri, buka dulu alamatnya di tab lain dan terima sertifikatnya.
         </p>
       </div>
     </>

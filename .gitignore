@@ -4,3 +4,7 @@ dist/
 *.log
 .DS_Store
 .shots/
+.verify/
+data/
+media/
+public/reelbase.config.json

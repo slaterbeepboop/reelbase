@@ -288,6 +288,12 @@ button:disabled,
   object-position: center 28%;
 }
 
+.billboard-media img.blurred {
+  filter: blur(18px) saturate(1.15);
+  transform: scale(1.12);
+  opacity: 0.75;
+}
+
 .billboard::after {
   content: '';
   position: absolute;
@@ -658,6 +664,12 @@ button:disabled,
   object-fit: cover;
   object-position: center 30%;
   opacity: 0.5;
+}
+
+.detail-bg img.blurred {
+  filter: blur(16px) saturate(1.1);
+  transform: scale(1.1);
+  opacity: 0.4;
 }
 
 .detail-hero::after {
