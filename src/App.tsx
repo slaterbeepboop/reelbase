@@ -25,7 +25,16 @@ import {
   progressOf,
   runtime,
 } from './components'
-import { clearSession, readRawSession, readTrack, saveSession, writeTrack, type TrackStatus } from './store'
+import {
+  clearSession,
+  configIgnored,
+  readRawSession,
+  readTrack,
+  saveSession,
+  setConfigIgnored,
+  writeTrack,
+  type TrackStatus,
+} from './store'
 import { loadServerConfig } from './config'
 import { PlayButton } from './PlayButton'
 
@@ -69,6 +78,9 @@ export default function App() {
   const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [configError, setConfigError] = useState('')
+  const [configPublicUrl, setConfigPublicUrl] = useState(
+    session.kind === 'jellyfin' ? session.publicUrl : '',
+  )
   const [booting, setBooting] = useState(session.kind !== 'jellyfin')
   const [route, setRoute] = useState<Route>(parseHash)
   const [track, setTrack] = useState<Record<string, TrackStatus>>(readTrack)
@@ -76,7 +88,7 @@ export default function App() {
 
   // The install script leaves credentials behind so nobody has to type a password here.
   useEffect(() => {
-    if (session.kind === 'jellyfin') {
+    if (session.kind === 'jellyfin' || configIgnored()) {
       setBooting(false)
       return
     }
@@ -86,9 +98,11 @@ export default function App() {
         if (!cancelled) setBooting(false)
         return
       }
+      if (config.publicUrl) setConfigPublicUrl(config.publicUrl)
       try {
         const next = await login(config.baseUrl, config.username, config.password, config.publicUrl)
         if (cancelled) return
+        setConfigIgnored(false)
         saveSession(next)
         setSession(next)
       } catch (err) {
@@ -306,13 +320,17 @@ export default function App() {
         {route.view === 'connect' && (
           <Connect
             session={session}
+            configuredPublicUrl={configPublicUrl}
             onDone={(next) => {
+              setConfigIgnored(false)
               saveSession(next)
+              if (next.kind === 'jellyfin') setConfigPublicUrl(next.publicUrl)
               setSession(next)
               go('#/')
             }}
             onSample={() => {
               clearSession()
+              setConfigIgnored(true)
               setSession({ kind: 'sample' })
               go('#/')
             }}
@@ -991,10 +1009,12 @@ function Search({
 
 function Connect({
   session,
+  configuredPublicUrl,
   onDone,
   onSample,
 }: {
   session: Session
+  configuredPublicUrl: string
   onDone: (session: Session) => void
   onSample: () => void
 }) {
@@ -1010,14 +1030,31 @@ function Connect({
     event.preventDefault()
     setBusy(true)
     setError('')
+    const address = base.trim()
+    const isRelative = address.startsWith('/')
+    // A relative address is served through the dev proxy, so playing still needs a real one.
+    const playAddress =
+      isRelative && !configuredPublicUrl
+        ? ((await loadServerConfig())?.publicUrl ?? '')
+        : isRelative
+          ? configuredPublicUrl
+          : address
+    if (isRelative && !playAddress) {
+      setBusy(false)
+      setError(
+        'Alamat relatif hanya untuk membaca katalog lewat proxy. Isi alamat lengkap (mis. http://100.x.x.x:8096) supaya tombol putar bisa membuka Jellyfin, atau jalankan scripts/install.sh.',
+      )
+      return
+    }
     try {
       const next =
         mode === 'login'
-          ? await login(base, username.trim(), password)
-          : await connectWithKey(base, apiKey.trim())
+          ? await login(address, username.trim(), password, playAddress)
+          : await connectWithKey(address, apiKey.trim(), playAddress)
       onDone(next)
     } catch (err) {
-      setError((err as Error).message)
+      const detail = (err as Error).message.replace(/\.+$/, '')
+      setError(`Tidak bisa masuk ke ${address}: ${detail}. Periksa alamat, nama pengguna, dan kata sandi.`)
     } finally {
       setBusy(false)
     }
@@ -1039,14 +1076,18 @@ function Connect({
           <label className="field">
             <span>Alamat server</span>
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               value={base}
               onChange={(event) => setBase(event.target.value)}
               required
               spellCheck={false}
-              placeholder="http://localhost:8096"
+              placeholder="http://localhost:8096 atau /jellyfin"
             />
-            <small>Tanpa garis miring di akhir. Harus bisa diakses dari browser ini.</small>
+            <small>
+              URL penuh, atau path yang diteruskan dev server seperti <code>/jellyfin</code>. Tanpa garis miring di
+              akhir.
+            </small>
           </label>
 
           <div className="status-row" role="group" aria-label="Cara masuk" style={{ marginBottom: 16 }}>
@@ -1102,9 +1143,11 @@ function Connect({
             <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy ? 'Menghubungkan…' : 'Hubungkan'}
             </button>
-            <button type="button" className="btn" onClick={onSample}>
-              Pakai mode contoh
-            </button>
+            {session.kind !== 'jellyfin' && (
+              <button type="button" className="btn" onClick={onSample}>
+                Pakai mode contoh
+              </button>
+            )}
           </div>
         </form>
         {session.kind === 'jellyfin' && (
@@ -1112,12 +1155,9 @@ function Connect({
             <button
               type="button"
               className="btn"
-              onClick={() => {
-                clearSession()
-                location.reload()
-              }}
+              onClick={onSample}
             >
-              Lupakan sesi di browser ini
+              Putuskan dan pakai mode contoh
             </button>
           </div>
         )}
