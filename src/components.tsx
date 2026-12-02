@@ -224,6 +224,8 @@ export function Card({
         <StatusMarks card={card} tracked={tracked} />
         <a className="card-hit" href={href} aria-label={`${card.name}, lihat detail`} />
         <div className="card-hover">
+          <p className="card-title">{card.name}</p>
+          {card.meta && <p className="card-meta">{card.meta}</p>}
           <div className="card-hover-actions">
             {play ? (
               <a
