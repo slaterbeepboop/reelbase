@@ -7,6 +7,10 @@
  * Titles are deliberately not localised: the cards, the rails and the `#/judul/<key>`
  * route all carry the Jellyfin name, so only the synopsis, the genres and the episode
  * text follow the switch.
+ *
+ * Only TMDb carries Indonesian, so it answers first for anime too and AniList is the
+ * fallback for a title with no TMDb id. Neither AniDB nor AniList has anything but
+ * English (they also carry romaji and Japanese).
  */
 import type { Session } from './types'
 import type { Lang } from './lang'
@@ -107,12 +111,17 @@ export async function fetchTitleMeta(
   providerIds: Record<string, string> | undefined,
   opts: { anime: boolean; type: 'Movie' | 'Series'; name: string; year?: number; lang: Lang },
 ): Promise<TitleMeta | undefined> {
-  if (opts.anime) return anilistTitle(opts.name, opts.year)
   const tmdbId = providerIds?.Tmdb
-  if (!tmdbId) return undefined
-  const detail = await tmdbTitle(session, tmdbId, opts.type, opts.lang)
-  if (!detail) return undefined
-  return { overview: detail.overview, genres: detail.genres?.map((genre) => genre.name) }
+  if (tmdbId) {
+    const detail = await tmdbTitle(session, tmdbId, opts.type, opts.lang)
+    // An anime with a TMDb record but no synopsis there still gets a better one from
+    // AniList, so only a non-anime stops here with nothing.
+    if (detail && (detail.overview || !opts.anime)) {
+      return { overview: detail.overview, genres: detail.genres?.map((genre) => genre.name) }
+    }
+  }
+  if (opts.anime) return anilistTitle(opts.name, opts.year)
+  return undefined
 }
 
 type TmdbSeason = { episodes?: { episode_number: number; name?: string; overview?: string }[] }
@@ -121,9 +130,9 @@ type TmdbSeason = { episodes?: { episode_number: number; name?: string; overview
 const isPlaceholder = (name?: string) => !name || /^episode\s+\d+$/i.test(name.trim())
 
 /**
- * Anime episodes keep the text Jellyfin stored: AniList has no per-episode records,
- * only a streaming-episode list for the few shows that are licensed, and that list
- * is a single English title per episode with no synopsis.
+ * Episode text is TMDb only, anime included: AniList has no per-episode records, only a
+ * streaming-episode list for the few shows that are licensed, one English title each and
+ * no synopsis. An episode TMDb does not know keeps the text Jellyfin stored.
  */
 export async function fetchSeasonMeta(
   session: Session,

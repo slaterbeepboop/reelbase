@@ -50,6 +50,31 @@ Badge ditulis sebagai teks, bukan hanya warna, karena warna saja tidak terbaca o
 Anime dikenali dari genre `Anime`, genre `Animation` dengan negara Jepang, atau folder induk
 bernama `Anime`.
 
+## Bahasa metadata
+
+Tombol EN/ID hanya mengubah teks yang datang dari sumber luar: sinopsis, genre, dan teks episode.
+Judul tetap nama yang disimpan Jellyfin, karena rute `#/judul/<id>` dan semua rail memakai nama itu.
+
+| Sumber | Bahasa yang ada | Akibatnya |
+| --- | --- | --- |
+| TMDb | Inggris dan Indonesia, untuk film, serial, dan sebagian anime | Satu-satunya sumber yang bisa menjawab ID |
+| AniList | Inggris saja, plus judul romaji dan Jepang | Anime tanpa id TMDb jatuh ke Inggris |
+| AniDB (plugin Jellyfin) | Inggris saja | Judul dan sinopsis di pustaka tidak ikut tombol bahasa |
+
+AniList tidak punya parameter bahasa sama sekali: `Media.description` hanya menerima `asHtml`, dan
+`MediaTitle` hanya berisi `romaji`, `english`, `native`, `userPreferred`. Di AniDB, opsi
+`TitlePreference` cuma `JapaneseRomaji`, `Japanese`, dan `Localized`, dan `Localized` berarti judul
+resmi Inggris, bukan mengikuti bahasa klien.
+
+Karena itu `src/meta.ts` mencoba TMDb lebih dulu untuk anime juga, lalu memakai AniList sebagai
+cadangan saat judulnya tidak punya id TMDb. Teks episode anime pun dari TMDb, sebab AniList tidak
+menyimpan episode. Batasan ini sengaja tidak pernah ditampilkan di antarmuka: pembaca tidak perlu
+tahu sumber mana yang kebetulan tidak punya terjemahan.
+
+Jadi anime yang punya id TMDb berganti seperti film dan serial: sinopsis, genre, dan teks episode
+ikut tombol bahasa. Yang tetap sama hanya judulnya, sama seperti semua judul lain. Anime tanpa id
+TMDb, yang hanya bisa dijawab AniList, turun ke Inggris untuk teks luar itu.
+
 ## Permukaan
 
 **Perpustakaan** (`#/`). Yang bisa diputar sekarang. Billboard mengambil judul dengan progres

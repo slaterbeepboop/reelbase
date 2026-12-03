@@ -90,7 +90,7 @@ function useTitleMeta(item: Item | undefined, session: Session): TitleMeta | und
   return meta
 }
 
-/** Episode text from TMDb, by episode number. Anime keeps the text Jellyfin stored. */
+/** Episode text from TMDb, by episode number, in the chosen language. */
 function useSeasonMeta(
   item: Item | undefined,
   session: Session,
@@ -1140,7 +1140,7 @@ function TitlePage({
   const [state, setState] = useState<'idle' | 'loading' | 'error' | 'ready'>('idle')
   const [error, setError] = useState('')
   const titleMeta = useTitleMeta(item, session)
-  const seasonMeta = useSeasonMeta(item, session, season, item?.Type === 'Series' && !isAnime(item))
+  const seasonMeta = useSeasonMeta(item, session, season, item?.Type === 'Series')
 
   useEffect(() => {
     if (!item || item.Type !== 'Series' || session.kind !== 'jellyfin') return
