@@ -249,6 +249,8 @@ const server = createServer(async (req, res) => {
     if (req.url.startsWith('/jellyfin/')) return await proxy(req, res, '/jellyfin', JELLYFIN)
     if (req.url.startsWith('/tmdb/')) return await proxy(req, res, '/tmdb', TMDB)
 
+    // No auth on purpose: one reader, one machine, reached through Tailscale or localhost.
+    // Anyone who can hit this port can read the Jellyfin token and rewrite the catalogue.
     if (req.url.startsWith('/api/state')) {
       if (req.method === 'GET') return json(res, 200, readState())
       if (req.method === 'PUT') {

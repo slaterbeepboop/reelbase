@@ -152,10 +152,43 @@ hover. Ketuk kartu membuka detail, dan semua aksi ada di sana.
 ENERGY 2 / RHYTHM 3 / MOTION 2. Gelap karena isinya gambar bergerak di ruang gelap, bukan karena
 "terlihat teknologi". Aksen film `#ff5a3c`, aksen anime `#7de2c3`, sisanya netral.
 
+## Tanpa akun
+
+Reelbase tidak punya akun sendiri. Tidak ada tabel pengguna, tidak ada kata sandi, tidak ada cookie
+sesi, tidak ada peran. Satu katalog, satu pembaca.
+
+**Kenapa.** Ini lapisan pribadi di atas satu server Jellyfin di satu mesin. Autentikasi di sini
+hanya menambah satu kata sandi untuk dibagikan ke diri sendiri, dan satu sesi lagi yang bisa
+kedaluwarsa. Jellyfin sudah memegang akun yang sebenarnya. Yang dipakai Reelbase adalah token akun
+itu, disimpan di baris `app_state`, dan bisa dicabut dari dasbor Jellyfin kapan saja.
+
+**Batas kepercayaan.** `/api/state` dan `/api/catalog` menerima permintaan dari apa pun yang bisa
+mencapai port 5200: tanpa pemeriksaan asal, tanpa pembatas laju, tanpa log akses. Server listen di
+`127.0.0.1`; satu-satunya jalan masuk dari luar adalah Tailscale Serve.
+
+| Yang bisa mencapai port | Yang bisa dilakukan |
+| --- | --- |
+| Proses di mesin ini | Membaca token Jellyfin, menulis ulang katalog |
+| Anggota tailnet lewat `svc:reelbase` | Sama |
+| Internet | Tidak bisa, port tidak terbuka |
+
+Konsekuensinya diterima sadar: siapa pun yang sudah bisa masuk ke mesin ini atau ke tailnet ini
+sudah memegang hal yang lebih berharga daripada daftar tontonan. Menambah autentikasi di aplikasi
+tidak menutup jalan masuk itu, hanya memindahkannya satu lapis.
+
+**Akibatnya pada kode.** Tidak ada CSRF token, pembatas laju, log audit, peran, atau izin. Kalau
+Reelbase suatu saat dibuka untuk lebih dari satu orang, ketiganya harus ditambahkan lebih dulu, dan
+itu desain ulang, bukan tambalan.
+
+**Kalau ingin mengunci.** Taruh di belakang reverse proxy yang meminta autentikasi, misalnya
+`oauth2-proxy` atau basic auth di Caddy. Reelbase tidak memeriksa header apa pun, jadi proxy bebas
+menambahkannya tanpa perubahan di sini.
+
 ## Yang sengaja tidak dibuat
 
 - Pemutar video sendiri. Transcoding, subtitle, dan progres tetap di Jellyfin.
 - Akun kedua. Satu katalog, satu pembaca; favorit tetap di Jellyfin.
+- Autentikasi di aplikasi. Lihat bagian "Tanpa akun": batasnya ada di port dan tailnet, bukan di sini.
 - Halaman Discovery. Navnya ada, isinya belum.
 - Skor atau ulasan yang tidak punya sumber.
 - Data contoh. Kalau kosong, tampil keadaan kosong yang menjelaskan cara mengisinya.

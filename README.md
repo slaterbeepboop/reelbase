@@ -29,6 +29,32 @@ Peramban tidak menyimpan apa pun. Hanya ada satu kunci `reelbase.track` yang dib
 
 Centang judul yang berkasnya ada ditulis ke dua tempat: tabel `titles` dan `PlayedItems` Jellyfin. Yang tanpa berkas hanya ada di tabel.
 
+## Keputusan yang disengaja: tanpa akun, tanpa autentikasi
+
+Reelbase tidak punya akun sendiri. Tidak ada tabel pengguna, tidak ada kata sandi, tidak ada cookie sesi, tidak ada peran. Satu katalog, satu pembaca.
+
+Ini pilihan, bukan kekurangan yang belum sempat dikerjakan.
+
+**Siapa yang masuk.** Tidak ada yang perlu masuk. Aplikasi memakai akun Jellyfin yang dibuat `install.sh`, disimpan di `public/reelbase.config.json`, dan masuk sendiri saat halaman dibuka. Halaman `#/hubungkan` hanya untuk mengganti server atau akun, bukan gerbang yang harus dilewati.
+
+Katalog di SQLite tidak ikut hilang saat Jellyfin mati, tapi halaman Film, TV, dan Anime tetap menampilkan galat "Server Jellyfin tidak menjawab", karena halaman itu menunggu pustaka selesai dimuat sebelum membaca katalog. Batas ini belum diperbaiki.
+
+**Kenapa.** Reelbase adalah lapisan pribadi di atas satu server Jellyfin di satu mesin. Autentikasi di sini hanya akan menambah satu kata sandi untuk dibagikan ke diri sendiri, dan satu sesi lagi untuk kedaluwarsa. Jellyfin sudah memegang akun yang sebenarnya; tokennya yang dipakai, dan token itu bisa dicabut dari dasbor Jellyfin kapan saja.
+
+**Batas kepercayaan.** Endpoint `/api/state` dan `/api/catalog` menerima permintaan dari apa pun yang bisa mencapai port 5200. Tidak ada pemeriksaan asal, tidak ada pembatas laju, tidak ada catatan akses. Server hanya listen di `127.0.0.1`, dan satu-satunya jalan masuk dari luar adalah Tailscale Serve. Artinya:
+
+| Yang bisa mencapai port | Yang bisa dilakukan |
+| --- | --- |
+| Proses di mesin ini | Membaca token Jellyfin, menulis ulang katalog |
+| Anggota tailnet lewat `svc:reelbase` | Sama, selama Serve meneruskan permintaan |
+| Internet | Tidak bisa, port tidak terbuka |
+
+Konsekuensinya diterima dengan sadar: siapa pun yang sudah bisa masuk ke mesin ini atau ke tailnet ini sudah memegang hal yang lebih berharga daripada daftar tontonan. Menambah autentikasi di aplikasi tidak menutup jalan masuk itu, hanya memindahkannya satu lapis.
+
+**Yang tidak ada karena keputusan yang sama.** Tidak ada CSRF token, tidak ada pembatas laju, tidak ada log audit, tidak ada peran atau izin, tidak ada akun kedua. Kalau suatu saat Reelbase dibuka ke lebih dari satu orang, tiga hal ini harus ditambahkan lebih dulu, dan itu berarti desain ulang, bukan tambalan.
+
+**Kalau ingin mengunci.** Taruh di belakang reverse proxy yang meminta autentikasi, misalnya `oauth2-proxy` atau basic auth di Caddy. Reelbase tidak perlu diubah: ia tidak memeriksa header apa pun, jadi proxy bebas menambahkannya.
+
 ## Menjalankan
 
 ```bash
