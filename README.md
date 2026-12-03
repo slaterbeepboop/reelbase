@@ -1,6 +1,17 @@
 # Reelbase
 
-Katalog untuk server Jellyfin: rail film dan serial ala Netflix, halaman judul anime dengan susunan musim dan episode ala Shokofin. Reelbase tidak memutar apa pun sendiri. Tombol putar membuka Jellyfin, jadi transcoding, subtitle, dan progres tetap diurus server.
+Pelacak tontonan di atas Jellyfin: katalog film, serial, dan anime yang kamu tandai sendiri, dengan centang per judul dan per episode. Reelbase tidak memutar apa pun sendiri. Tombol putar membuka Jellyfin, jadi transcoding, subtitle, dan progres tetap diurus server.
+
+## Katalog dan ketersediaan
+
+Dua hal yang terpisah:
+
+- **Katalog** hidup di `localStorage` peramban. Semua judul yang ada di pustaka Jellyfin disalin masuk saat pustaka dimuat, dan judul yang kamu tandai dari pencarian masuk tanpa menunggu berkas.
+- **Ketersediaan** dibaca dari pustaka setiap kali halaman dibuka, tidak pernah disimpan.
+
+Satu asumsi yang menopang keduanya: semua yang ada di Jellyfin sudah dilacak di Reelbase, sedangkan yang dilacak belum tentu ada di Jellyfin. Judul di Jellyfin yang tidak ada di katalog tidak pernah muncul di halaman mana pun.
+
+Kartu yang berkasnya tidak ada membawa ikon cloud coret dan tidak punya tombol putar. Centangnya tetap bekerja, disimpan di katalog. Halaman Film, TV, dan Anime membaca katalog, bukan pustaka.
 
 ## Menjalankan
 
@@ -35,20 +46,16 @@ Browser pengguna sering ada di mesin lain, jadi `localhost:8096` di sana bukan s
 
 | Berkas | Isi |
 | --- | --- |
-| `src/App.tsx` | Rute hash, halaman beranda, browse, judul, daftar, cari, hubungkan |
+| `src/App.tsx` | Rute hash, halaman Discovery, film/tv/anime, judul, tanpa-berkas, cari, hubungkan |
 | `src/jellyfin.ts` | Panggilan API Jellyfin dan pembentukan URL gambar serta tautan putar |
-| `src/components.tsx` | Kartu, rail, grid, status kosong, deteksi anime |
-| `src/sample.ts` | Pustaka contoh berlabel, dipakai saat server belum tersambung |
+| `src/components.tsx` | Kartu, grid, penanda, centang, status kosong, deteksi anime |
+| `src/store.ts` | Katalog di peramban: centang per judul dan per episode |
 | `scripts/install.sh` | Setup sekali jalan |
 | `docker-compose.yml` | Jellyfin beserta mount media |
 
 ## Anime
 
-Jellyfin sendiri tidak punya konsep anime. Reelbase mengenali anime dari tiga tanda: genre `Anime`, genre `Animation` dengan negara produksi `Japan`, atau folder induk bernama `Anime` di path berkas. Kalau plugin Shokofin terpasang, genre dan metadata dari Shoko otomatis terpakai. Halaman judul anime menampilkan tab musim dan daftar episode berkode `M1·E03`, dengan penanda sudah ditonton yang menulis balik ke server.
-
-## Mode contoh
-
-Tanpa sambungan server, app menampilkan 16 judul fiktif dengan spanduk "Mode contoh" di atas. Semua judul, sinopsis, dan gambarnya dibuat untuk pratinjau tata letak, bukan data nyata.
+Jellyfin sendiri tidak punya konsep anime. Reelbase mengenali anime dari tiga tanda: genre `Anime`, genre `Animation` dengan negara produksi `Japan`, atau folder induk bernama `Anime` di path berkas. Kalau plugin Shokofin terpasang, genre dan metadata dari Shoko otomatis terpakai. Halaman judul anime menampilkan tab musim dan daftar episode berkode `M1·E03`, dengan centang sudah ditonton. Centang itu disimpan di katalog peramban, dan ditulis balik ke server kalau berkas episodenya ada.
 
 ## Catatan Jellyfin 12.4
 

@@ -10,7 +10,7 @@
   --anime: #7de2c3;
   --accent: var(--film);
   --radius: 6px;
-  /* One poster width everywhere: rail, collage, and search grid must match exactly. */
+  /* One poster width everywhere, so every gallery matches. */
   --poster-w: clamp(122px, 13.5vw, 172px);
   --gutter: clamp(16px, 3.6vw, 56px);
   --font: 'Archivo', 'Helvetica Neue', Arial, sans-serif;
@@ -306,58 +306,6 @@ button:disabled,
 
 /* hero */
 
-.billboard {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  min-height: clamp(340px, 46vh, 520px);
-  margin-bottom: clamp(8px, 1.4vw, 20px);
-  isolation: isolate;
-}
-
-.billboard-media {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-}
-
-.billboard-media img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 28%;
-}
-
-.billboard-media img.blurred {
-  filter: blur(18px) saturate(1.15);
-  transform: scale(1.12);
-  opacity: 0.75;
-}
-
-.billboard::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(to top, var(--ink-0) 4%, rgba(10, 10, 13, 0.72) 42%, rgba(10, 10, 13, 0.18) 78%),
-    linear-gradient(to right, rgba(10, 10, 13, 0.86), rgba(10, 10, 13, 0) 62%);
-}
-
-.billboard[data-flat='true'] {
-  min-height: clamp(250px, 33vh, 360px);
-  background: linear-gradient(100deg, var(--ink-1) 0%, var(--ink-1) 38%, var(--ink-0) 100%);
-  border-bottom: 1px solid var(--line);
-}
-
-.billboard[data-flat='true']::after {
-  background: none;
-}
-
-.billboard-body {
-  padding: clamp(20px, 3vw, 36px) var(--gutter) clamp(18px, 2.4vw, 30px);
-  max-width: 660px;
-}
-
 .eyebrow {
   font-family: var(--mono);
   font-size: 11px;
@@ -365,14 +313,6 @@ button:disabled,
   text-transform: uppercase;
   color: var(--accent);
   margin: 0 0 10px;
-}
-
-.billboard h1 {
-  margin: 0 0 10px;
-  font-size: clamp(30px, 4.4vw, 52px);
-  line-height: 1.02;
-  letter-spacing: -0.035em;
-  font-weight: 800;
 }
 
 .meta-line {
@@ -391,17 +331,6 @@ button:disabled,
 
 .meta-line .rating {
   color: var(--text);
-}
-
-.billboard .overview {
-  margin: 12px 0 18px;
-  font-size: 15px;
-  line-height: 1.55;
-  color: #d5d5de;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .actions {
@@ -444,39 +373,6 @@ button:disabled,
 .btn[aria-pressed='true'] {
   border-color: var(--accent);
   color: var(--accent);
-}
-
-/* rails */
-
-.rail {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: var(--rail-card, var(--poster-w));
-  gap: clamp(10px, 1.2vw, 16px);
-  overflow-x: auto;
-  scroll-snap-type: x proximity;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-  /* Room for the hover scale and its shadow: a scrolling rail clips both. */
-  padding: 12px 2px 22px;
-  margin: -10px -2px -12px;
-}
-
-.rail[data-shape='poster'] {
-  --rail-card: var(--poster-w);
-}
-
-.rail > * {
-  scroll-snap-align: start;
-}
-
-.rail::-webkit-scrollbar {
-  height: 6px;
-}
-
-.rail::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 99px;
 }
 
 /* cards */
@@ -610,7 +506,6 @@ button:disabled,
   color: var(--text);
 }
 
-
 .card-hit {
   position: absolute;
   inset: 0;
@@ -642,10 +537,6 @@ button:disabled,
   color: #e8e8ef;
 }
 
-.mark[data-kind='available'] {
-  color: var(--anime);
-}
-
 .mark[data-kind='missing'] {
   color: #b9b9c6;
 }
@@ -655,6 +546,22 @@ button:disabled,
 }
 
 .mark[data-kind='untracked'] {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+/* Fingers are bigger than the glyph. The frame stays 26px, the target grows on touch. */
+@media (pointer: coarse) {
+  .mark-btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+.mark[data-kind='watched'] {
+  color: var(--anime);
+}
+
+.mark[data-kind='unwatched'] {
   color: rgba(255, 255, 255, 0.55);
 }
 
@@ -671,7 +578,8 @@ button:disabled,
   color: var(--text);
 }
 
-.mark-btn[data-kind='available']:hover {
+.mark-btn[data-kind='watched']:hover,
+.mark-btn[data-kind='unwatched']:hover {
   color: var(--anime);
 }
 
@@ -702,23 +610,6 @@ button:disabled,
 
 .filter[aria-pressed='true'] .tally {
   color: var(--text);
-}
-
-.collage {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, var(--poster-w));
-  justify-content: start;
-  gap: 6px;
-  padding: 6px var(--gutter) 0;
-}
-
-.collage .card-frame {
-  border-radius: 3px;
-  border-color: transparent;
-}
-
-.collage .card:hover .card-frame {
-  border-color: var(--line-strong);
 }
 
 .card-hover {
@@ -792,72 +683,13 @@ button:disabled,
   flex-wrap: wrap;
 }
 
-.card-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  background: rgba(18, 18, 23, 0.92);
-  color: var(--text);
-  font: 600 12px var(--font);
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.card-action:hover {
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.card-action.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #140805;
-}
-
-.card-action.primary:hover {
-  filter: brightness(1.1);
-}
-
-.card-action[aria-pressed='true'] {
-  border-color: var(--anime);
-  color: var(--anime);
-}
-
-.card-action.muted {
-  border-color: transparent;
-  background: none;
-  color: var(--muted);
-  cursor: default;
-}
-
 @media (hover: none) {
   .card-hover {
     display: none;
   }
 }
 
-
 /* One choice, one control: the three states share a border instead of floating apart. */
-
-.status-field {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.status-label {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 
 .seg {
   display: inline-flex;
@@ -1148,6 +980,11 @@ button:disabled,
   background: rgba(255, 255, 255, 0.04);
 }
 
+/* A title with no file has no thumbnail to show, so the text takes the first column. */
+.episode[data-flat='true'] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .episode[data-watched='true'] .ep-thumb {
   opacity: 0.55;
 }
@@ -1295,18 +1132,6 @@ button:disabled,
 }
 
 /* The three marks an empty List tells you to look for on a card. */
-.list-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 16px;
-  padding: 0;
-  list-style: none;
-}
-
-.list-legend .chip-connect {
-  color: var(--muted);
-}
 
 .skeleton {
   background: linear-gradient(90deg, var(--ink-2), #22222b, var(--ink-2));
@@ -1616,86 +1441,6 @@ button:disabled,
   display: block;
 }
 
-/* track list rows */
-
-.track-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.track-move {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.track-move .filter {
-  min-height: 32px;
-  font-size: 12px;
-}
-
-/* shelf: the quiet divider between "on disk" and "only bookmarked" */
-
-.shelf {
-  padding: 0 var(--gutter);
-  margin-top: clamp(22px, 3vw, 34px);
-}
-
-.shelf-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.shelf-head h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--muted);
-}
-
-.shelf-head .count {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.35);
-}
-
-.shelf .rail {
-  padding-left: 0;
-  padding-right: 0;
-}
-
-.shelf .collage {
-  padding: 0;
-}
-
-.status-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.status-btn:hover {
-  border-color: var(--line-strong);
-  color: var(--text);
-}
-
-.status-btn[aria-pressed='true'] {
-  border-color: var(--anime);
-  color: var(--anime);
-  background: rgba(125, 226, 195, 0.12);
-}
-
 .filters .filter {
   display: inline-flex;
   align-items: center;
@@ -1735,20 +1480,15 @@ button:disabled,
   gap: 8px;
 }
 
-/* The status cycle: one button, current state on its face, next state on press. */
+/* One tick, watched or not. In the detail hero and on every episode row. */
 
-.cycle {
-  position: relative;
-  display: inline-flex;
-}
-
-.cycle-btn {
+.tick {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 38px;
-  padding: 0 13px;
+  min-height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: rgba(255, 255, 255, 0.03);
@@ -1758,69 +1498,14 @@ button:disabled,
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.cycle-btn:hover {
+.tick:hover {
   background: rgba(255, 255, 255, 0.08);
   border-color: var(--line-strong);
   color: var(--text);
 }
 
-.cycle[data-state='later'] .cycle-btn,
-.cycle[data-state='watching'] .cycle-btn,
-.cycle[data-state='done'] .cycle-btn {
+.tick[aria-pressed='true'] {
   border-color: rgba(125, 226, 195, 0.5);
-  color: var(--anime);
   background: rgba(125, 226, 195, 0.1);
-}
-
-.cycle[data-variant='compact'] .cycle-btn {
-  width: 26px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: rgba(10, 10, 13, 0.72);
-  color: rgba(255, 255, 255, 0.62);
-}
-
-.cycle[data-variant='compact'] .cycle-btn:hover {
-  background: rgba(30, 30, 38, 0.95);
-  color: var(--text);
-}
-
-.cycle[data-variant='compact'][data-state='later'] .cycle-btn,
-.cycle[data-variant='compact'][data-state='watching'] .cycle-btn,
-.cycle[data-variant='compact'][data-state='done'] .cycle-btn {
-  background: rgba(10, 10, 13, 0.72);
-  color: var(--film);
-}
-
-.cycle-toast {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 6;
-  padding: 5px 8px;
-  border-radius: 4px;
-  border: 1px solid var(--line-strong);
-  background: rgba(10, 10, 13, 0.96);
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text);
-  white-space: nowrap;
-  opacity: 0;
-  transform: translateY(-3px);
-  pointer-events: none;
-  transition: opacity 140ms ease, transform 140ms ease;
-}
-
-.cycle-toast[data-visible='true'] {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cycle-toast {
-    transform: none;
-  }
+  color: var(--anime);
 }

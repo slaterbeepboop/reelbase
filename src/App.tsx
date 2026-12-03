@@ -4,34 +4,30 @@ import {
   connectWithKey,
   fetchEpisodes,
   fetchLibrary,
-  fetchResume,
   login,
   playUrl,
-  serverDashboardUrl,
   setFavorite,
   setPlayed,
 } from './jellyfin'
-import { fetchTrailer, findCatalogEntry, searchCatalog } from './catalog'
-import { applyDocumentLang, episodeCount as episodeCountText, getLang, setLang, t, titleCount, useLang, type Lang } from './lang'
-import { fetchSeasonMeta, fetchTitleMeta, type EpisodeMeta, type TitleMeta } from './meta'
-import { IconAvailable, IconDone, IconLater, IconMissing, IconPlay, IconTracked, IconUntracked, IconWatching } from './icons'
+import { fetchTrailer, searchCatalog } from './catalog'
+import { applyDocumentLang, episodeCount as episodeCountText, getLang, setLang, t, useLang, type Lang } from './lang'
+import { fetchSeasonCount, fetchSeasonMeta, fetchTitleMeta, type EpisodeMeta, type TitleMeta } from './meta'
+import { IconAvailable, IconMissing, IconPlay, IconTracked, IconUntracked } from './icons'
 import {
-  Card,
   CardGrid,
   EmptyState,
   Poster,
-  Rail,
-  RailSkeleton,
-  StatusCycle,
+  WatchedTick,
   epCode,
-  episodeCount,
+  entryFromCard,
   entryToCard,
+  episodeCount,
+  episodeWatched,
   isAnime,
   itemToCard,
   progressOf,
   runtime,
-  statusLabel,
-  trackFromCard,
+  trackToCard,
   type CardData,
 } from './components'
 import {
@@ -42,8 +38,8 @@ import {
   saveSession,
   setConfigIgnored,
   writeTrack,
+  epKey,
   type TrackEntry,
-  type TrackStatus,
 } from './store'
 import { loadServerConfig } from './config'
 import { normalizeName } from './identity'
@@ -51,9 +47,9 @@ import { normalizeName } from './identity'
 type Kind = 'film' | 'tv' | 'anime'
 
 type Route =
-  | { view: 'discover'; q: string }
-  | { view: 'browse'; kind: Kind }
-  | { view: 'list' }
+  | { view: 'discovery' }
+  | { view: 'search'; q: string }
+  | { view: 'kind'; kind: Kind }
   | { view: 'title'; id: string }
   | { view: 'catalog'; key: string; name: string }
   | { view: 'connect' }
@@ -92,18 +88,17 @@ function useTitleMeta(item: Item | undefined, session: Session): TitleMeta | und
 
 /** Episode text from TMDb, by episode number, in the chosen language. */
 function useSeasonMeta(
-  item: Item | undefined,
   session: Session,
+  providerIds: Record<string, string> | undefined,
   season: number,
   enabled: boolean,
 ): Map<number, EpisodeMeta> | undefined {
   const [meta, setMeta] = useState<Map<number, EpisodeMeta> | undefined>(undefined)
   const lang = getLang()
-  const id = item?.Id ?? ''
-  const tmdbId = item?.ProviderIds?.Tmdb
+  const tmdbId = providerIds?.Tmdb
 
   useEffect(() => {
-    if (!item || !enabled || !tmdbId) {
+    if (!enabled || !tmdbId) {
       setMeta(undefined)
       return
     }
@@ -114,22 +109,52 @@ function useSeasonMeta(
     return () => {
       cancelled = true
     }
-  }, [id, tmdbId, season, lang, session, enabled])
+  }, [tmdbId, season, lang, session, enabled])
 
   return meta
+}
+
+/** Seasons TMDb knows, so a tracked-only series still gets a list to tick. */
+function useSeasonCount(
+  session: Session,
+  providerIds: Record<string, string> | undefined,
+  enabled: boolean,
+): number | undefined {
+  const [count, setCount] = useState<number | undefined>(undefined)
+  const lang = getLang()
+  const tmdbId = providerIds?.Tmdb
+
+  useEffect(() => {
+    if (!enabled || !tmdbId) {
+      setCount(undefined)
+      return
+    }
+    let cancelled = false
+    void fetchSeasonCount(session, providerIds, lang).then((found) => {
+      if (!cancelled) setCount(found)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [tmdbId, lang, session, enabled])
+
+  return count
 }
 
 const parseHash = (): Route => {
   const raw = location.hash.replace(/^#\/?/, '')
   const [path, qs] = raw.split('?')
   const params = new URLSearchParams(qs ?? '')
-  if (path === 'film' || path === 'tv' || path === 'anime') return { view: 'browse', kind: path }
-  if (path === 'daftar') return { view: 'list' }
+  if (path === 'film' || path === 'tv' || path === 'anime') return { view: 'kind', kind: path }
+  if (path === 'cari') return { view: 'search', q: params.get('q') ?? '' }
   if (path.startsWith('judul/')) return { view: 'title', id: decodeURIComponent(path.slice(6)) }
   if (path.startsWith('katalog/'))
     return { view: 'catalog', key: decodeURIComponent(path.slice(8)), name: params.get('n') ?? '' }
   if (path === 'hubungkan') return { view: 'connect' }
-  return { view: 'discover', q: params.get('q') ?? '' }
+  // A search link written before the Discovery page existed still lands on its results.
+  return path === '' && params.get('q')
+    ? { view: 'search', q: params.get('q') ?? '' }
+    : { view: 'discovery' }
 }
 
 const go = (hash: string) => {
@@ -150,7 +175,6 @@ const initialSession = (): Session => {
 export default function App() {
   const [session, setSession] = useState<Session>(initialSession)
   const [items, setItems] = useState<Item[]>([])
-  const [resume, setResume] = useState<Item[]>([])
   const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [configError, setConfigError] = useState('')
@@ -234,17 +258,15 @@ export default function App() {
     let cancelled = false
     if (session.kind === 'offline') {
       setItems([])
-      setResume([])
       setLoad('ready')
       return
     }
     setLoad('loading')
     setError('')
-    Promise.all([fetchLibrary(session), fetchResume(session)])
-      .then(([library, resumeItems]) => {
+    fetchLibrary(session)
+      .then((library) => {
         if (cancelled) return
         setItems(library)
-        setResume(resumeItems)
         setLoad('ready')
       })
       .catch((err: Error) => {
@@ -257,71 +279,113 @@ export default function App() {
     }
   }, [session])
 
-  const persistTrack = useCallback((next: TrackEntry[]) => {
-    writeTrack(next)
-    setTrack(next)
+  /**
+   * Every library title is tracked. That is the assumption the catalogue rests on:
+   * Reelbase can hold more than Jellyfin, never less, so a title is here either because
+   * a file exists or because the reader marked it by hand.
+   */
+  useEffect(() => {
+    if (load !== 'ready' || items.length === 0) return
+    setTrack((prev) => {
+      const keys = new Set(prev.map((entry) => entry.key))
+      const loose = new Set(prev.map((entry) => `${normalizeName(entry.name)}|${entry.year ?? ''}`))
+      const added: TrackEntry[] = []
+      for (const item of items) {
+        const card = itemToCard(item)
+        if (keys.has(card.key) || loose.has(`${normalizeName(card.name)}|${card.year ?? ''}`)) continue
+        added.push(entryFromCard(card, item.UserData?.Played === true))
+      }
+      if (added.length === 0) return prev
+      const next = [...prev, ...added]
+      writeTrack(next)
+      return next
+    })
+  }, [items, load])
+
+  const persistTrack = useCallback((build: (prev: TrackEntry[]) => TrackEntry[]) => {
+    setTrack((prev) => {
+      const next = build(prev)
+      writeTrack(next)
+      return next
+    })
   }, [])
 
-  /**
-   * A bookmark can be found by key, or by name and year when it was saved before keys were
-   * unified. Mutating by key alone left the old entry behind and grew a duplicate.
-   */
-  const findEntry = useCallback(
-    (card: CardData) =>
-      track.find((entry) => entry.key === card.key) ??
-      track.find(
-        (entry) => normalizeName(entry.name) === normalizeName(card.name) && entry.year === card.year,
-      ),
+  /** Exact key first, then name and year: an entry saved before keys were unified still resolves. */
+  const entryOf = useCallback(
+    (key: string, name?: string, year?: number): TrackEntry | undefined =>
+      track.find((entry) => entry.key === key) ??
+      (name
+        ? track.find(
+            (entry) => normalizeName(entry.name) === normalizeName(name) && entry.year === year,
+          )
+        : undefined),
     [track],
+  )
+
+  const entryForCard = useCallback(
+    (card: CardData) => entryOf(card.key, card.name, card.year),
+    [entryOf],
+  )
+
+  /** Writes one entry in place, or adds it when the card is not in the catalogue yet. */
+  const patchCard = useCallback(
+    (card: CardData, patch: (entry: TrackEntry) => TrackEntry) => {
+      persistTrack((prev) => {
+        const index = prev.findIndex(
+          (entry) =>
+            entry.key === card.key ||
+            (normalizeName(entry.name) === normalizeName(card.name) && entry.year === card.year),
+        )
+        if (index === -1) return [patch(entryFromCard(card)), ...prev]
+        return prev.map((entry, position) => (position === index ? patch(entry) : entry))
+      })
+    },
+    [persistTrack],
   )
 
   const toggleTrack = useCallback(
     (card: CardData) => {
-      const existing = findEntry(card)
+      const existing = entryForCard(card)
       if (existing) {
-        persistTrack(track.filter((entry) => entry !== existing))
+        persistTrack((prev) => prev.filter((entry) => entry !== existing))
         return
       }
-      persistTrack([{ ...trackFromCard(card, 'later') }, ...track])
+      persistTrack((prev) => [entryFromCard(card), ...prev])
     },
-    [findEntry, persistTrack, track],
+    [entryForCard, persistTrack],
   )
 
-  // Undefined clears the bookmark: the same control both sets and removes.
-  const setStatus = useCallback(
-    (card: CardData, status: TrackStatus | undefined) => {
-      const existing = findEntry(card)
-      if (!status) {
-        if (existing) persistTrack(track.filter((entry) => entry !== existing))
-        return
+  /**
+   * The store answers, the server gets a copy. A title with no file has nowhere else to
+   * keep the fact that the reader has seen it.
+   */
+  const setWatched = useCallback(
+    (card: CardData, next: boolean) => {
+      patchCard(card, (entry) => ({
+        ...entry,
+        key: card.key,
+        watched: next,
+        localId: card.localId ?? entry.localId,
+        providerIds: card.providerIds ?? entry.providerIds,
+      }))
+      if (session.kind === 'jellyfin' && card.item) {
+        void setPlayed(session, card.item.Id, next).catch(() => undefined)
       }
-      if (!existing) {
-        persistTrack([{ ...trackFromCard(card, status) }, ...track])
-        return
-      }
-      // Rewrite the key as well, so the old identity heals instead of lingering.
-      persistTrack(
-        track.map((entry) =>
-          entry === existing ? { ...entry, key: card.key, status, localId: card.localId ?? entry.localId } : entry,
-        ),
-      )
     },
-    [findEntry, persistTrack, track],
+    [patchCard, session],
   )
 
-  // Exact key first, then name and year: bookmarks saved before keys were unified still
-  // resolve, and a title keeps its status after a server rebuild changes its id.
-  const trackOf = useCallback(
-    (key: string, name?: string, year?: number) => {
-      const exact = track.find((entry) => entry.key === key)
-      if (exact) return exact.status
-      if (!name) return undefined
-      const loose = track.find(
-        (entry) => normalizeName(entry.name) === normalizeName(name) && entry.year === year,
-      )
-      return loose?.status
+  const setEpisodeWatched = useCallback(
+    (card: CardData, season: number, episode: number, next: boolean, episodeId?: string) => {
+      patchCard(card, (entry) => ({
+        ...entry,
+        episodes: { ...entry.episodes, [epKey(season, episode)]: next },
+      }))
+      if (session.kind === 'jellyfin' && episodeId) {
+        void setPlayed(session, episodeId, next).catch(() => undefined)
+      }
     },
-    [track],
+    [patchCard, session],
   )
 
   const openCard = useCallback((card: CardData) => {
@@ -331,8 +395,7 @@ export default function App() {
   const byId = useMemo(() => new Map(items.map((item) => [item.Id, item])), [items])
   const busy = booting || load === 'loading'
 
-  const activeNav =
-    route.view === 'browse' ? route.kind : route.view === 'list' ? 'list' : 'discover'
+  const activeNav = route.view === 'kind' ? route.kind : 'discovery'
 
   return (
     <>
@@ -340,19 +403,19 @@ export default function App() {
         session={session}
         active={activeNav}
         lang={lang}
-        initialQuery={route.view === 'discover' ? route.q : ''}
-        onSubmitSearch={(q) => go(q ? `#/?q=${encodeURIComponent(q)}` : '#/')}
+        initialQuery={route.view === 'search' ? route.q : ''}
+        onSubmitSearch={(q) => go(q ? `#/cari?q=${encodeURIComponent(q)}` : '#/')}
       />
 
       <main className="page" id="main">
-        {busy && route.view === 'discover' && (
-          <>
-            <div className="billboard" aria-hidden="true">
-              <div className="billboard-media skeleton" />
-            </div>
-            <RailSkeleton />
-            <RailSkeleton />
-          </>
+        {configError && (
+          <div className="notice">
+            <strong>{t('common.notice')}</strong>
+            <p>{configError}</p>
+            <a className="link-more" href="#/hubungkan">
+              {t('state.serverDown.configure')}
+            </a>
+          </div>
         )}
 
         {!booting && load === 'error' && (
@@ -375,47 +438,27 @@ export default function App() {
           />
         )}
 
-        {!busy && load === 'ready' && route.view === 'discover' &&
-          (route.q ? (
-            <SearchResults
-              session={session}
-              library={items}
-              query={route.q}
-              trackOf={trackOf}
-              onStatus={setStatus}
-              onOpen={openCard}
-            />
-          ) : (
-            <Discovery
-              items={items}
-              resume={resume}
-              session={session}
-              configError={configError}
-              trackOf={trackOf}
-              onTrack={toggleTrack}
-              onOpen={openCard}
-            />
-          ))}
+        {load !== 'error' && route.view === 'discovery' && <Discovery />}
 
-        {!busy && load === 'ready' && route.view === 'browse' && (
-          <Browse
-            kind={route.kind}
-            items={items}
-            track={track}
+        {!busy && load === 'ready' && route.view === 'search' && (
+          <SearchResults
             session={session}
-            trackOf={trackOf}
-            onStatus={setStatus}
+            library={items}
+            query={route.q}
+            entryOf={entryOf}
+            onTrack={toggleTrack}
             onOpen={openCard}
           />
         )}
 
-        {!busy && load === 'ready' && route.view === 'list' && (
-          <TrackList
-            entries={track}
+        {!busy && load === 'ready' && route.view === 'kind' && (
+          <KindPage
+            kind={route.kind}
+            track={track}
             library={items}
             session={session}
-            onStatus={setStatus}
-            onRemove={(key) => persistTrack(track.filter((entry) => entry.key !== key))}
+            entryOf={entryOf}
+            onWatched={setWatched}
             onOpen={openCard}
           />
         )}
@@ -424,26 +467,22 @@ export default function App() {
           <TitlePage
             item={byId.get(route.id)}
             session={session}
-            trackOf={trackOf}
-            onStatus={setStatus}
+            entryOf={entryOf}
+            onWatched={setWatched}
+            onEpisodeWatched={setEpisodeWatched}
             onFavorite={async (item, on) => {
               if (session.kind !== 'jellyfin') return
               await setFavorite(session, item.Id, on)
-            }}
-            onEpisodeWatched={async (episode, watched) => {
-              if (session.kind === 'jellyfin') await setPlayed(session, episode.Id, watched)
             }}
           />
         )}
 
         {!booting && route.view === 'catalog' && (
-          <CatalogPage
+          <TrackedTitle
+            entry={entryOf(route.key, route.name)}
             session={session}
-            library={items}
-            entryKey={route.key}
-            entryName={route.name}
-            trackOf={trackOf}
-            onStatus={setStatus}
+            onWatched={setWatched}
+            onEpisodeWatched={setEpisodeWatched}
           />
         )}
 
@@ -497,11 +536,10 @@ function Header({
   }, [])
 
   const links = [
-    { href: '#/', label: t('nav.browse'), key: 'discover' },
+    { href: '#/', label: t('nav.discovery'), key: 'discovery' },
     { href: '#/film', label: t('nav.film'), key: 'film' },
     { href: '#/tv', label: t('nav.tv'), key: 'tv' },
     { href: '#/anime', label: t('nav.anime'), key: 'anime' },
-    { href: '#/daftar', label: t('nav.list'), key: 'list' },
   ]
 
   return (
@@ -558,159 +596,14 @@ function Header({
   )
 }
 
-function Discovery({
-  items,
-  resume,
-  session,
-  configError,
-  trackOf,
-  onTrack,
-  onOpen,
-}: {
-  items: Item[]
-  resume: Item[]
-  session: Session
-  configError: string
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
-  onOpen: (card: CardData) => void
-}) {
-  // Picked above the early returns so the metadata hook below keeps a stable order.
-  const featuredItem =
-    resume[0] ?? [...items].sort((a, b) => (b.ProductionYear ?? 0) - (a.ProductionYear ?? 0))[0]
-  const featuredMeta = useTitleMeta(featuredItem, session)
-
-  if (session.kind === 'offline') {
-    return (
-      <EmptyState
-        title={t('state.notConnected.title')}
-        body={t('state.notConnected.body')}
-        action={
-          <div className="actions">
-            <a className="btn btn-primary" href="#/hubungkan">
-              {t('state.notConnected.action')}
-            </a>
-          </div>
-        }
-      />
-    )
-  }
-
-  if (items.length === 0) {
-    return (
-      <EmptyState
-        title={t('state.emptyLibrary.title')}
-        body={t('state.emptyLibrary.body')}
-        action={
-          <div className="actions">
-            {serverDashboardUrl(session) && (
-              <a className="btn btn-primary" href={serverDashboardUrl(session)} target="_blank" rel="noreferrer">
-                {t('state.emptyLibrary.dashboard')}
-              </a>
-            )}
-            <a className="btn" href="#/">
-              {t('state.emptyLibrary.search')}
-            </a>
-          </div>
-        }
-      />
-    )
-  }
-
-  const cards = items.map(itemToCard)
-  const resumeCards = resume.map(itemToCard)
-  const films = cards.filter((card) => card.type === 'Movie' && !card.anime)
-  const series = cards.filter((card) => card.type === 'Series' && !card.anime)
-  const anime = cards.filter((card) => card.anime)
-
-  const featured = itemToCard(featuredItem)
-  const featuredProgress = progressOf(featuredItem)
-  const play = playUrl(session, featuredItem)
-
-  const genres = new Map<string, CardData[]>()
-  for (const card of cards) {
-    for (const genre of card.genres ?? []) {
-      if (genre === 'Anime') continue
-      const bucket = genres.get(genre) ?? []
-      if (bucket.length < 12) bucket.push(card)
-      genres.set(genre, bucket)
-    }
-  }
-  const genreRails = [...genres.entries()].filter(([, list]) => list.length >= 2).slice(0, 3)
-
-  const railProps = { session, trackOf, onTrack, onOpen }
-
+/** The page exists so the nav has an honest entry; nothing is built behind it yet. */
+function Discovery() {
   return (
     <>
-      {configError && (
-        <div className="notice">
-          <strong>{t('common.notice')}</strong>
-          <p>{configError}</p>
-          <a className="link-more" href="#/hubungkan">
-            {t('state.serverDown.configure')}
-          </a>
-        </div>
-      )}
-
-      <section className="billboard" aria-label={t('discover.featuredAria', { name: featured.name })}>
-        <div className="billboard-media">
-          <Poster card={featured} session={session} kind="backdrop" width={1600} eager />
-        </div>
-        <div className="billboard-body">
-          <p className="eyebrow">{featuredProgress > 0 ? t('discover.resume') : t('discover.featured')}</p>
-          <h1>{featured.name}</h1>
-          <div className="meta-line">
-            {[
-              featuredItem.CommunityRating ? featuredItem.CommunityRating.toFixed(1) : '',
-              featured.year ? String(featured.year) : '',
-              featuredItem.Type === 'Series'
-                ? episodeCount(featuredItem)
-                  ? episodeCountText(episodeCount(featuredItem) ?? 0)
-                  : ''
-                : runtime(featuredItem.RunTimeTicks),
-              featuredItem.OfficialRating ?? '',
-              ...((featuredMeta?.genres ?? featured.genres)?.slice(0, 2) ?? []),
-            ]
-              .filter(Boolean)
-              .map((part, index) => (
-                <span key={`${part}-${index}`} className={index === 0 ? 'rating' : undefined}>
-                  {index > 0 && <span className="sep">· </span>}
-                  {part}
-                </span>
-              ))}
-          </div>
-          <p className="overview">{featuredMeta?.overview ?? featuredItem.Overview ?? t('overview.serverEmpty')}</p>
-          <div className="actions">
-            {play && (
-              <a className="btn btn-primary" href={play} target="_blank" rel="noreferrer">
-                {featuredProgress > 0 ? t('discover.playResume') : t('discover.play')}
-              </a>
-            )}
-            <a className="btn" href={`#/judul/${featuredItem.Id}`}>
-              {t('discover.details')}
-            </a>
-          </div>
-        </div>
-      </section>
-
-      <Rail
-        title={t('discover.resume')}
-        count={resumeCards.length ? titleCount(resumeCards.length) : undefined}
-        cards={resumeCards}
-        {...railProps}
-      />
-      <Rail title={t('type.film')} count={titleCount(films.length)} cards={films} {...railProps} />
-      <Rail title={t('type.series')} count={titleCount(series.length)} cards={series} {...railProps} />
-      <Rail
-        title={t('type.anime')}
-        count={titleCount(anime.length)}
-        shape="poster"
-        cards={anime}
-        {...railProps}
-      />
-      {genreRails.map(([genre, list]) => (
-        <Rail key={genre} title={genre} cards={list} {...railProps} />
-      ))}
+      <div className="page-head">
+        <h1>{t('nav.discovery')}</h1>
+      </div>
+      <EmptyState title={t('discovery.soon.title')} body={t('discovery.soon.body')} />
     </>
   )
 }
@@ -719,15 +612,15 @@ function SearchResults({
   session,
   library,
   query,
-  trackOf,
-  onStatus,
+  entryOf,
+  onTrack,
   onOpen,
 }: {
   session: Session
   library: Item[]
   query: string
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus | undefined) => void
+  entryOf: (key: string, name?: string, year?: number) => TrackEntry | undefined
+  onTrack: (card: CardData) => void
   onOpen: (card: CardData) => void
 }) {
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
@@ -857,60 +750,78 @@ function SearchResults({
       )}
 
       {state === 'ready' && visible.length > 0 && (
-        <CardGrid cards={visible} session={session} trackOf={trackOf} onTrack={() => {}} onStatus={onStatus} onOpen={onOpen} />
+        <CardGrid
+          cards={visible}
+          session={session}
+          trackedOf={(card) => Boolean(entryOf(card.key, card.name, card.year))}
+          onTrack={onTrack}
+          onOpen={onOpen}
+        />
       )}
     </>
   )
 }
 
-function Browse({
+/**
+ * One page per kind, and every title on it comes from the reader's own catalogue. A file
+ * in Jellyfin decides whether the card plays or carries the crossed cloud; the library on
+ * its own never adds a title here.
+ */
+function KindPage({
   kind,
-  items,
   track,
+  library,
   session,
-  trackOf,
-  onStatus,
+  entryOf,
+  onWatched,
   onOpen,
 }: {
   kind: Kind
-  items: Item[]
   track: TrackEntry[]
+  library: Item[]
   session: Session
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus | undefined) => void
+  entryOf: (key: string, name?: string, year?: number) => TrackEntry | undefined
+  onWatched: (card: CardData, next: boolean) => void
   onOpen: (card: CardData) => void
 }) {
   const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
 
-  const label = t(`nav.${kind === 'film' ? 'film' : kind === 'tv' ? 'tv' : 'anime'}`)
-  const wanted = (card: CardData) =>
+  // Three ways to find the file: the stitched id, a provider id, then the name and year.
+  const byId = new Map(library.map((item) => [item.Id, item]))
+  const byProvider = new Map<string, Item>()
+  const byNameYear = new Map<string, Item>()
+  for (const item of library) {
+    for (const [provider, value] of Object.entries(item.ProviderIds ?? {})) {
+      byProvider.set(`${provider.toLowerCase()}:${value}`, item)
+    }
+    byNameYear.set(`${normalizeName(item.Name)}|${item.ProductionYear ?? ''}`, item)
+  }
+  const resolve = (entry: TrackEntry): Item | undefined => {
+    const byLocalId = entry.localId ? byId.get(entry.localId) : undefined
+    if (byLocalId) return byLocalId
+    for (const [provider, value] of Object.entries(entry.providerIds ?? {})) {
+      const hit = byProvider.get(`${provider.toLowerCase()}:${value}`)
+      if (hit) return hit
+    }
+    return byNameYear.get(`${normalizeName(entry.name)}|${entry.year ?? ''}`)
+  }
+
+  const label = t(`nav.${kind}`)
+  const ofKind = (card: CardData) =>
     kind === 'anime'
-      ? card.anime
+      ? Boolean(card.anime)
       : kind === 'film'
         ? card.type === 'Movie' && !card.anime
         : card.type === 'Series' && !card.anime
 
-  const onDisk = items.map(itemToCard).filter(wanted)
-  const onDiskIds = new Set(onDisk.map((card) => card.localId))
-
-  // Bookmarked titles with no file still belong in the gallery: the card says so.
-  const onlyTracked: CardData[] = track
-    .filter((entry) => !entry.localId || !onDiskIds.has(entry.localId))
-    .map((entry) => ({
-      key: entry.key,
-      name: entry.name,
-      type: entry.type,
-      year: entry.year,
-      availability: 'missing' as const,
-      imageUrl: entry.imageUrl,
-      genres: entry.genres,
-      anime: entry.anime,
-    }))
-    .filter(wanted)
-
-  const counts = { all: onDisk.length + onlyTracked.length, available: onDisk.length, missing: onlyTracked.length }
-  const showOnDisk = filter !== 'missing'
-  const showTracked = filter !== 'available'
+  const cards = track.map((entry) => trackToCard(entry, resolve(entry))).filter(ofKind)
+  const counts = {
+    all: cards.length,
+    available: cards.filter((card) => card.availability === 'available').length,
+    missing: cards.filter((card) => card.availability === 'missing').length,
+  }
+  const visible =
+    filter === 'all' ? cards : cards.filter((card) => card.availability === filter)
 
   return (
     <>
@@ -918,27 +829,10 @@ function Browse({
         <h1>{label}</h1>
       </div>
 
-      <div className="filters" role="group" aria-label={t('browse.filterAria')}>
-        <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-          {t('common.all')} <span className="tally">{counts.all}</span>
-        </button>
-        <button
-          type="button"
-          className="filter"
-          aria-pressed={filter === 'available'}
-          onClick={() => setFilter('available')}
-        >
-          <IconAvailable /> {t('common.available')} <span className="tally">{counts.available}</span>
-        </button>
-        <button type="button" className="filter" aria-pressed={filter === 'missing'} onClick={() => setFilter('missing')}>
-          <IconMissing /> {t('common.missing')} <span className="tally">{counts.missing}</span>
-        </button>
-      </div>
-
       {counts.all === 0 ? (
         <EmptyState
-          title={t('browse.empty.title', { label: label.toLowerCase() })}
-          body={t('browse.empty.body')}
+          title={t('kind.empty.title', { label: label.toLowerCase() })}
+          body={t('kind.empty.body')}
           action={
             <button type="button" className="btn btn-primary" onClick={focusSearch}>
               {t('browse.openSearch')}
@@ -947,51 +841,32 @@ function Browse({
         />
       ) : (
         <>
-          {showOnDisk && onDisk.length > 0 && (
-            <section className="shelf" aria-label={t('browse.onDiskAria', { label })}>
-              <div className="shelf-head">
-                <h2>{t('browse.onDisk')}</h2>
-                <span className="count">{onDisk.length}</span>
-              </div>
-              <div className="rail" data-shape="poster">
-                {onDisk.map((card) => (
-                  <Card
-                    key={card.key}
-                    card={card}
-                    session={session}
-                    shape="poster"
-                    tracked={trackOf(card.key)}
-                    onStatus={onStatus}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
+          <div className="filters" role="group" aria-label={t('browse.filterAria')}>
+            {(['all', 'available', 'missing'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="filter"
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
+              >
+                {value === 'available' && <IconAvailable />}
+                {value === 'missing' && <IconMissing />}
+                {value === 'all' ? t('common.all') : value === 'available' ? t('common.available') : t('common.missing')}{' '}
+                <span className="tally">{counts[value]}</span>
+              </button>
+            ))}
+          </div>
 
-          {showTracked && onlyTracked.length > 0 && (
-            <section className="shelf" aria-label={t('browse.trackedAria')}>
-              <div className="shelf-head">
-                <h2>{t('browse.tracked')}</h2>
-                <span className="count">{onlyTracked.length}</span>
-              </div>
-              <div className="collage">
-                {onlyTracked.map((card) => (
-                  <Card
-                    key={card.key}
-                    card={card}
-                    session={session}
-                    shape="poster"
-                    tracked={trackOf(card.key)}
-                    onStatus={onStatus}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {filter !== 'all' && (filter === 'available' ? onDisk.length === 0 : onlyTracked.length === 0) && (
+          {visible.length > 0 ? (
+            <CardGrid
+              cards={visible}
+              session={session}
+              watchedOf={(card) => Boolean(entryOf(card.key, card.name, card.year)?.watched)}
+              onWatched={onWatched}
+              onOpen={onOpen}
+            />
+          ) : (
             <EmptyState
               title={filter === 'available' ? t('browse.noneAvailable.title') : t('browse.noneWaiting.title')}
               body={filter === 'available' ? t('browse.noneAvailable.body') : t('browse.noneWaiting.body')}
@@ -1008,157 +883,27 @@ function Browse({
   )
 }
 
-function TrackList({
-  entries,
-  library,
-  session,
-  onStatus,
-  onRemove,
-  onOpen,
-}: {
-  entries: TrackEntry[]
-  library: Item[]
-  session: Session
-  onStatus: (card: CardData, status: TrackStatus | undefined) => void
-  onRemove: (key: string) => void
-  onOpen: (card: CardData) => void
-}) {
-  const buckets: TrackStatus[] = ['watching', 'later', 'done']
-  const STATUS_ICON: Record<TrackStatus, (props: { title?: string }) => React.ReactElement> = {
-    watching: IconWatching,
-    later: IconLater,
-    done: IconDone,
-  }
-
-  // A bookmark saved from search has no local id yet. Match by id first, then by name,
-  // so a title that was downloaded later stops claiming to be missing.
-  const byId = new Map(library.map((item) => [item.Id, item]))
-  const byName = new Map(library.map((item) => [item.Name.toLowerCase().trim(), item]))
-  const resolve = (entry: TrackEntry) =>
-    (entry.localId ? byId.get(entry.localId) : undefined) ?? byName.get(entry.name.toLowerCase().trim())
-
-  const toCard = (entry: TrackEntry): CardData => {
-    const local = resolve(entry)
-    if (local) return { ...itemToCard(local), key: entry.key }
-    return {
-      key: entry.key,
-      name: entry.name,
-      type: entry.type,
-      year: entry.year,
-      availability: 'missing',
-      imageUrl: entry.imageUrl,
-      genres: entry.genres,
-      anime: entry.anime,
-    }
-  }
-
-  const unique = entries.filter((entry, index) => entries.findIndex((e) => e.key === entry.key) === index)
-
-  if (unique.length === 0) {
-    return (
-      <>
-        <div className="page-head">
-          <h1>{t('nav.list')}</h1>
-          <p>{t('list.lead')}</p>
-        </div>
-        <EmptyState
-          title={t('list.empty.title')}
-          body={t('list.empty.body')}
-          extra={
-            <ul className="list-legend" aria-label={t('list.legend')}>
-              {(['later', 'watching', 'done'] as TrackStatus[]).map((status) => {
-                const Icon = STATUS_ICON[status]
-                return (
-                  <li key={status}>
-                    <span className="chip-connect" data-state={status}>
-                      <Icon />
-                      {statusLabel(status)}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          }
-          action={
-            <>
-              <p className="hint">{t('list.empty.tail')}</p>
-              <button type="button" className="btn btn-primary" onClick={focusSearch}>
-                {t('browse.openSearch')}
-              </button>
-            </>
-          }
-        />
-      </>
-    )
-  }
-
-  return (
-    <>
-      <div className="page-head">
-        <h1>{t('nav.list')}</h1>
-        <p>{t('list.lead')}</p>
-      </div>
-      {buckets.map((status) => {
-        const list = unique.filter((entry) => entry.status === status)
-        if (list.length === 0) return null
-        return (
-          <section key={status} className="shelf" aria-label={statusLabel(status)}>
-            <div className="shelf-head">
-              <h2>{statusLabel(status)}</h2>
-              <span className="count">{list.length}</span>
-            </div>
-            <div className="rail" data-shape="poster">
-              {list.map((entry) => {
-                const card = toCard(entry)
-                return (
-                  <div key={entry.key} className="track-row">
-                    <Card
-                      card={card}
-                      session={session}
-                      shape="poster"
-                      tracked={status}
-                      onTrack={() => onRemove(entry.key)}
-                      onOpen={onOpen}
-                    />
-                    <div className="track-move">
-                      <StatusCycle
-                        value={status}
-                        variant="compact"
-                        onChange={(next) => onStatus(card, next)}
-                      />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </section>
-        )
-      })}
-    </>
-  )
-}
-
 function TitlePage({
   item,
   session,
-  trackOf,
-  onStatus,
+  entryOf,
+  onWatched,
   onFavorite,
   onEpisodeWatched,
 }: {
   item?: Item
   session: Session
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus | undefined) => void
+  entryOf: (key: string, name?: string, year?: number) => TrackEntry | undefined
+  onWatched: (card: CardData, next: boolean) => void
   onFavorite: (item: Item, on: boolean) => Promise<void>
-  onEpisodeWatched: (episode: Item, watched: boolean) => Promise<void>
+  onEpisodeWatched: (card: CardData, season: number, episode: number, next: boolean, episodeId?: string) => void
 }) {
   const [episodes, setEpisodes] = useState<Item[]>([])
   const [season, setSeason] = useState(1)
   const [state, setState] = useState<'idle' | 'loading' | 'error' | 'ready'>('idle')
   const [error, setError] = useState('')
   const titleMeta = useTitleMeta(item, session)
-  const seasonMeta = useSeasonMeta(item, session, season, item?.Type === 'Series')
+  const seasonMeta = useSeasonMeta(session, item?.ProviderIds, season, item?.Type === 'Series')
 
   useEffect(() => {
     if (!item || item.Type !== 'Series' || session.kind !== 'jellyfin') return
@@ -1196,28 +941,21 @@ function TitlePage({
   }
 
   const card = itemToCard(item)
-  const tracked = trackOf(card.key)
+  const entry = entryOf(card.key, card.name, card.year)
+  const watched = Boolean(entry?.watched ?? item.UserData?.Played)
   const seasons = [...new Set(episodes.map((episode) => episode.ParentIndexNumber ?? 1))].sort((a, b) => a - b)
   const seasonEpisodes = episodes.filter((episode) => (episode.ParentIndexNumber ?? 1) === season)
   const isSeries = item.Type === 'Series'
   const play = playUrl(session, item)
   const actors = (item.People ?? []).filter((person) => person.Type === 'Actor').slice(0, 8)
 
-  const toggleWatched = async (episode: Item) => {
-    const next = !episode.UserData?.Played
-    setEpisodes((prev) =>
-      prev.map((entry) => (entry.Id === episode.Id ? { ...entry, UserData: { ...entry.UserData, Played: next } } : entry)),
+  const seen = (episode: Item) =>
+    episodeWatched(
+      entry,
+      episode.ParentIndexNumber ?? 1,
+      episode.IndexNumber ?? 0,
+      episode.UserData?.Played,
     )
-    try {
-      await onEpisodeWatched(episode, next)
-    } catch {
-      setEpisodes((prev) =>
-        prev.map((entry) =>
-          entry.Id === episode.Id ? { ...entry, UserData: { ...entry.UserData, Played: !next } } : entry,
-        ),
-      )
-    }
-  }
 
   return (
     <>
@@ -1289,8 +1027,7 @@ function TitlePage({
             </button>
           </div>
           <div className="status-field">
-            <span className="status-label">{t('status.label')}</span>
-            <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
+            <WatchedTick watched={watched} name={item.Name} onChange={(next) => onWatched(card, next)} />
           </div>
         </div>
       </section>
@@ -1354,7 +1091,7 @@ function TitlePage({
           {state === 'ready' && seasonEpisodes.length > 0 && (
             <div className="episodes">
               {seasonEpisodes.map((episode) => (
-                <div key={episode.Id} className="episode" data-watched={episode.UserData?.Played === true}>
+                <div key={episode.Id} className="episode" data-watched={seen(episode)}>
                   <div className="ep-thumb">
                     <Poster card={itemToCard({ ...episode, Type: 'Movie' })} session={session} kind="primary" width={320} />
                   </div>
@@ -1384,17 +1121,23 @@ function TitlePage({
                     <button
                       type="button"
                       className="ep-watched"
-                      aria-pressed={episode.UserData?.Played === true}
+                      aria-pressed={seen(episode)}
                       aria-label={t('detail.episodeWatched', {
                         code: epCode(episode),
                         name: episode.Name,
-                        state: episode.UserData?.Played
-                          ? t('detail.episodeWatchedOff')
-                          : t('detail.episodeWatchedOn'),
+                        state: seen(episode) ? t('detail.episodeWatchedOff') : t('detail.episodeWatchedOn'),
                       })}
-                      onClick={() => void toggleWatched(episode)}
+                      onClick={() =>
+                        onEpisodeWatched(
+                          card,
+                          episode.ParentIndexNumber ?? 1,
+                          episode.IndexNumber ?? 0,
+                          !seen(episode),
+                          episode.Id,
+                        )
+                      }
                     >
-                      {episode.UserData?.Played ? '✓' : '○'}
+                      {seen(episode) ? '✓' : '○'}
                     </button>
                   </div>
                 </div>
@@ -1460,80 +1203,44 @@ function TrailerBlock({
   )
 }
 
-function CatalogPage({
+/**
+ * A tracked title with no file behind it. Episodes come from TMDb, because the server has
+ * no rows for a title it never scanned, and both ticks live in the store: nothing on this
+ * page can reach Jellyfin.
+ */
+function TrackedTitle({
+  entry,
   session,
-  library,
-  entryKey,
-  entryName,
-  trackOf,
-  onStatus,
+  onWatched,
+  onEpisodeWatched,
 }: {
+  entry?: TrackEntry
   session: Session
-  library: Item[]
-  entryKey: string
-  entryName: string
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onStatus: (card: CardData, status: TrackStatus | undefined) => void
+  onWatched: (card: CardData, next: boolean) => void
+  onEpisodeWatched: (card: CardData, season: number, episode: number, next: boolean) => void
 }) {
-  const [entry, setEntry] = useState<CatalogEntry | undefined>(undefined)
-  const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading')
-  const [error, setError] = useState('')
+  const [season, setSeason] = useState(1)
+  const seasonCount = useSeasonCount(session, entry?.providerIds, entry?.type === 'Series')
+  const seasonMeta = useSeasonMeta(session, entry?.providerIds, season, entry?.type === 'Series')
 
-  useEffect(() => {
-    if (session.kind !== 'jellyfin' || !entryName) {
-      setState('missing')
-      return
-    }
-    let cancelled = false
-    setState('loading')
-    void findCatalogEntry(session, library, entryKey, entryName)
-      .then((found) => {
-        if (cancelled) return
-        if (found) {
-          setEntry(found)
-          setState('ready')
-        } else {
-          setState('missing')
-        }
-      })
-      .catch((err: Error) => {
-        if (cancelled) return
-        setError(err.message)
-        setState('error')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [session, library, entryKey, entryName])
-
-  if (state === 'loading') {
-    return (
-      <div className="section" aria-live="polite">
-        <div className="skeleton" style={{ height: 220 }} />
-      </div>
-    )
-  }
-
-  if (state === 'error') {
-    return <EmptyState title={t('catalog.failed.title')} body={t('catalog.failed.body', { error })} />
-  }
-
-  if (state === 'missing' || !entry) {
+  if (!entry) {
     return (
       <EmptyState
         title={t('catalog.gone.title')}
-          body={t('catalog.gone.body')}
-          action={
-            <button type="button" className="btn btn-primary" onClick={focusSearch}>
-              {t('browse.openSearch')}
-            </button>
-          }
-        />
+        body={t('catalog.gone.body')}
+        action={
+          <button type="button" className="btn btn-primary" onClick={focusSearch}>
+            {t('browse.openSearch')}
+          </button>
+        }
+      />
     )
   }
 
-  const card = entryToCard(entry)
-  const tracked = trackOf(card.key)
+  const card = trackToCard(entry)
+  const isSeries = entry.type === 'Series'
+  const numbers = seasonMeta ? [...seasonMeta.keys()].sort((a, b) => a - b) : []
+  const seasons = seasonCount ? Array.from({ length: seasonCount }, (_, i) => i + 1) : [1]
 
   return (
     <>
@@ -1546,16 +1253,15 @@ function CatalogPage({
         </div>
         <div>
           <p className="eyebrow">
-            {entry.anime ? t('type.anime') : entry.type === 'Series' ? t('type.series') : t('type.film')} ·{' '}
-            {entry.source}
-            <span className="eyebrow-state" data-state={entry.availability}>
-              {entry.availability === 'available' ? <IconAvailable /> : <IconMissing />}
-              {entry.availability === 'available' ? t('detail.inJellyfin') : t('detail.notInJellyfin')}
+            {entry.anime ? t('type.anime') : isSeries ? t('type.series') : t('type.film')}
+            <span className="eyebrow-state" data-state="missing">
+              <IconMissing />
+              {t('detail.notInJellyfin')}
             </span>
           </p>
           <h1>{entry.name}</h1>
           <div className="meta-line">
-            {[entry.year ? String(entry.year) : '', ...Object.entries(entry.providerIds).map(([k, v]) => `${k} ${v}`)]
+            {[entry.year ? String(entry.year) : '', ...Object.entries(entry.providerIds ?? {}).map(([k, v]) => `${k} ${v}`)]
               .filter(Boolean)
               .map((part, index) => (
                 <span key={`${part}-${index}`}>
@@ -1566,19 +1272,79 @@ function CatalogPage({
           </div>
           <p className="overview">{entry.overview ?? t('overview.catalogEmpty')}</p>
           <div className="actions">
-            <a className="btn" href="#/">
-              {t('detail.backToSearch')}
+            <a
+              className="btn"
+              href={entry.anime ? '#/anime' : entry.type === 'Movie' ? '#/film' : '#/tv'}
+            >
+              {t('detail.backToLibrary')}
             </a>
           </div>
           <div className="status-field">
-            <span className="status-label">{t('status.label')}</span>
-            <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
+            <WatchedTick watched={Boolean(entry.watched)} name={entry.name} onChange={(next) => onWatched(card, next)} />
           </div>
           <p className="hint">{t('detail.missingHint')}</p>
         </div>
       </section>
 
       <TrailerBlock session={session} providerIds={entry.providerIds} type={entry.type} name={entry.name} />
+
+      {isSeries && (
+        <>
+          <div className="seasons" role="tablist" aria-label={t('detail.seasons')}>
+            {seasons.map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="tab"
+                className="season-tab"
+                aria-selected={season === n}
+                onClick={() => setSeason(n)}
+              >
+                {t('detail.season', { n })}
+              </button>
+            ))}
+          </div>
+
+          {numbers.length === 0 ? (
+            <EmptyState title={t('detail.episodesUnknown.title')} body={t('detail.episodesUnknown.body')} />
+          ) : (
+            <div className="episodes">
+              {numbers.map((number) => {
+                const info = seasonMeta?.get(number)
+                const seen = Boolean(entry.episodes?.[epKey(season, number)])
+                return (
+                  <div key={number} className="episode" data-flat="true" data-watched={seen}>
+                    <div className="ep-body">
+                      <span className="ep-code mono">{`M${season}·E${String(number).padStart(2, '0')}`}</span>
+                      <h3 className="ep-title">{info?.name ?? `Episode ${number}`}</h3>
+                      <p className="ep-overview">{info?.overview ?? t('overview.episodeEmpty')}</p>
+                    </div>
+                    <div className="ep-side">
+                      <span className="mark" data-kind="missing">
+                        <IconMissing />
+                        <span className="sr-only">{t('detail.notInJellyfin')}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="ep-watched"
+                        aria-pressed={seen}
+                        aria-label={t('detail.episodeWatched', {
+                          code: `M${season}·E${number}`,
+                          name: info?.name ?? `Episode ${number}`,
+                          state: seen ? t('detail.episodeWatchedOff') : t('detail.episodeWatchedOn'),
+                        })}
+                        onClick={() => onEpisodeWatched(card, season, number, !seen)}
+                      >
+                        {seen ? '✓' : '○'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
     </>
   )
 }

@@ -37,7 +37,13 @@ async function cached<T>(key: string, load: () => Promise<T | undefined>): Promi
 
 const tmdbLang = (lang: Lang) => (lang === 'id' ? 'id-ID' : 'en-US')
 
-type TmdbDetail = { title?: string; name?: string; overview?: string; genres?: { name: string }[] }
+type TmdbDetail = {
+  title?: string
+  name?: string
+  overview?: string
+  genres?: { name: string }[]
+  number_of_seasons?: number
+}
 
 async function tmdbTitle(
   session: Session,
@@ -122,6 +128,21 @@ export async function fetchTitleMeta(
   }
   if (opts.anime) return anilistTitle(opts.name, opts.year)
   return undefined
+}
+
+/**
+ * How many seasons TMDb knows, for a title with no file in Jellyfin: the episode list of
+ * a tracked-only series has to come from somewhere, and the server has no rows for it.
+ */
+export async function fetchSeasonCount(
+  session: Session,
+  providerIds: Record<string, string> | undefined,
+  lang: Lang,
+): Promise<number | undefined> {
+  const tmdbId = providerIds?.Tmdb
+  if (!tmdbId) return undefined
+  const detail = await tmdbTitle(session, tmdbId, 'Series', lang)
+  return detail?.number_of_seasons || undefined
 }
 
 type TmdbSeason = { episodes?: { episode_number: number; name?: string; overview?: string }[] }

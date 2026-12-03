@@ -181,17 +181,6 @@ export async function searchCatalog(
   })
 }
 
-/** Rebuilds one entry after a reload, using the name and year carried in the URL. */
-export async function findCatalogEntry(
-  session: Extract<Session, { kind: 'jellyfin' }>,
-  library: Item[],
-  key: string,
-  name: string,
-): Promise<CatalogEntry | undefined> {
-  const entries = await searchCatalog(session, name, library)
-  return entries.find((entry) => entry.key === key) ?? entries.find((entry) => normalizeName(entry.name) === normalizeName(name))
-}
-
 export function trailerFor(session: Session, providerIds?: Record<string, string>): string | undefined {
   if (session.kind !== 'jellyfin' || !session.tmdbApiKey) return undefined
   const tmdbId = providerIds?.Tmdb

@@ -1,9 +1,11 @@
-export type TrackStatus = 'watching' | 'later' | 'done'
+/**
+ * The reader's own catalogue. Everything the library holds is copied in here on load,
+ * so one store answers "what do I track, and have I watched it" whether or not a file
+ * exists in Jellyfin. Availability is read from the library, never stored.
+ */
 
-/** A saved intention. It carries a snapshot so a title stays readable when it is not on disk. */
 export type TrackEntry = {
   key: string
-  status: TrackStatus
   name: string
   type: 'Movie' | 'Series'
   year?: number
@@ -12,7 +14,14 @@ export type TrackEntry = {
   localId?: string
   anime?: boolean
   addedAt: number
+  watched?: boolean
+  /** Episode ticks keyed "season:episode". Missing means this store never set one. */
+  episodes?: Record<string, boolean>
+  providerIds?: Record<string, string>
+  overview?: string
 }
+
+export const epKey = (season: number, episode: number) => `${season}:${episode}`
 
 const SESSION_KEY = 'reelbase.session'
 const TRACK_KEY = 'reelbase.track'
@@ -25,14 +34,16 @@ export function readTrack(): TrackEntry[] {
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
     const seen = new Set<string>()
-    // Same key twice is one bookmark. Different keys with the same name are kept: a
-    // remake and the original really are two titles.
-    return parsed.filter((entry): entry is TrackEntry => {
-      if (!entry?.key || !entry?.name || !entry?.status) return false
-      if (seen.has(entry.key)) return false
-      seen.add(entry.key)
-      return true
-    })
+    const entries: TrackEntry[] = []
+    for (const value of parsed) {
+      if (!value?.key || !value?.name || !value?.type) continue
+      if (seen.has(value.key)) continue
+      seen.add(value.key)
+      // Older entries carried a three-state ladder; only "done" meant watched.
+      const { status, ...rest } = value as TrackEntry & { status?: string }
+      entries.push({ ...rest, watched: rest.watched ?? status === 'done' })
+    }
+    return entries
   } catch {
     return []
   }

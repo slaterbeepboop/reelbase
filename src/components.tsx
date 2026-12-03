@@ -3,17 +3,8 @@ import type { CatalogEntry, Item, Session } from './types'
 import { titleKey } from './identity'
 import { imageUrl, playUrl } from './jellyfin'
 import { t } from './lang'
-import type { TrackEntry, TrackStatus } from './store'
-import {
-  IconAvailable,
-  IconDone,
-  IconLater,
-  IconMissing,
-  IconPlay,
-  IconTracked,
-  IconUntracked,
-  IconWatching,
-} from './icons'
+import { epKey, type TrackEntry } from './store'
+import { IconDone, IconMissing, IconPlay, IconTracked, IconUntracked } from './icons'
 
 /** What a card needs, whether the title is on disk or only in the catalogue. */
 export type CardData = {
@@ -30,6 +21,8 @@ export type CardData = {
   progress?: number
   anime?: boolean
   overview?: string
+  /** Provider ids travel with the card, so a title tracked from search can be looked up later. */
+  providerIds?: Record<string, string>
   /** Local item, when there is one, so playback and progress can be read. */
   item?: Item
 }
@@ -94,6 +87,7 @@ export function itemToCard(item: Item): CardData {
     progress: progressOf(item),
     anime: isAnime(item),
     overview: item.Overview,
+    providerIds: item.ProviderIds,
     item,
   }
 }
@@ -111,6 +105,37 @@ export function entryToCard(entry: CatalogEntry): CardData {
     meta: [entry.year, entry.source].filter(Boolean).join(' · '),
     anime: entry.anime,
     overview: entry.overview,
+    providerIds: entry.providerIds,
+  }
+}
+
+/**
+ * A tracked title, with the library item filled in when the file is on disk. The store
+ * holds the intent; the library holds the file, so the same entry becomes playable the
+ * moment the file is scanned in.
+ */
+export function trackToCard(entry: TrackEntry, item?: Item): CardData {
+  const base: CardData = item
+    ? itemToCard(item)
+    : {
+        key: entry.key,
+        name: entry.name,
+        type: entry.type,
+        year: entry.year,
+        availability: 'missing',
+        imageUrl: entry.imageUrl,
+        genres: entry.genres,
+        anime: entry.anime,
+        overview: entry.overview,
+        providerIds: entry.providerIds,
+      }
+  return {
+    ...base,
+    key: entry.key,
+    name: entry.name,
+    availability: item ? 'available' : 'missing',
+    localId: item?.Id,
+    item,
   }
 }
 
@@ -162,27 +187,27 @@ export function Poster({
   )
 }
 
-/** Two marks, no words: on disk (play or crossed cloud) and tracked (filled or hollow). */
 /**
- * The card's only controls, in the top corner: what the file is, and where it stands.
- * Play is the availability mark itself, so one glyph answers "can I watch this" and
- * "watch it" at once. The bookmark beside it cycles through the three list states.
+ * The card's controls, in the top corner. Left to right: whether the file is on disk
+ * (play, or a crossed cloud that does nothing), whether it is watched, and whether it is
+ * in the reader's own catalogue at all.
  */
 export function CardControls({
   card,
   session,
+  watched,
+  onWatched,
   tracked,
   onTrack,
-  onStatus,
 }: {
   card: CardData
   session: Session
-  tracked?: TrackStatus
+  watched?: boolean
+  onWatched?: (next: boolean) => void
+  tracked?: boolean
   onTrack?: (card: CardData) => void
-  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
 }) {
   const play = card.item ? playUrl(session, card.item) : undefined
-  const available = card.availability === 'available'
 
   return (
     <div className="marks">
@@ -199,14 +224,16 @@ export function CardControls({
           <IconPlay />
         </a>
       ) : (
-        <span className="mark" data-kind={available ? 'available' : 'missing'}>
-          {available ? <IconAvailable /> : <IconMissing />}
-          <span className="sr-only">{available ? t('detail.inJellyfin') : t('detail.notInJellyfin')}</span>
+        <span className="mark" data-kind="missing">
+          <IconMissing />
+          <span className="sr-only">{t('detail.notInJellyfin')}</span>
         </span>
       )}
-      {onStatus ? (
-        <StatusCycle value={tracked} variant="compact" onChange={(next) => onStatus(card, next)} />
-      ) : onTrack ? (
+      {onWatched && (
+        <WatchedTick variant="mark" watched={Boolean(watched)} name={card.name} onChange={onWatched} />
+      )}
+      {/* A file in the library is always tracked, so only a fileless card carries the bookmark. */}
+      {onTrack && !play && (
         <button
           type="button"
           className="mark mark-btn"
@@ -217,32 +244,8 @@ export function CardControls({
         >
           {tracked ? <IconTracked /> : <IconUntracked />}
         </button>
-      ) : null}
+      )}
     </div>
-  )
-}
-
-function TrackButton({
-  card,
-  tracked,
-  onTrack,
-  label = t('card.addShort'),
-}: {
-  card: CardData
-  tracked: TrackStatus | undefined
-  onTrack: (card: CardData) => void
-  label?: string
-}) {
-  return (
-    <button
-      type="button"
-      className="card-action"
-      aria-pressed={Boolean(tracked)}
-      onClick={() => onTrack(card)}
-      title={tracked ? t('card.tracked') : label}
-    >
-      {tracked ? t('status.label') : label}
-    </button>
   )
 }
 
@@ -250,19 +253,22 @@ export function Card({
   card,
   session,
   shape = 'poster',
+  watched,
+  onWatched,
   tracked,
   onTrack,
-  onStatus,
   onOpen,
 }: {
   card: CardData
   session: Session
   shape?: 'wide' | 'poster'
-  tracked?: TrackStatus
-  /** Kept for the Daftar shelf, where a card removes its own row. */
+  watched?: boolean
+  /** When present, the card carries the watched tick. */
+  onWatched?: (next: boolean) => void
+  /** Whether the title sits in the reader's own catalogue. */
+  tracked?: boolean
+  /** When present, the card carries the catalogue bookmark. */
   onTrack?: (card: CardData) => void
-  /** When present, the top corner carries the status cycle. */
-  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
   /** Kept so callers can pass one handler down; the frame is already a link. */
   onOpen?: (card: CardData) => void
 }) {
@@ -286,9 +292,10 @@ export function Card({
         <CardControls
           card={card}
           session={session}
+          watched={watched}
+          onWatched={onWatched}
           tracked={tracked}
           onTrack={onTrack}
-          onStatus={onStatus}
         />
         <a className="card-hit" href={href} aria-label={t('card.details', { name: card.name })} />
         <div className="card-hover">
@@ -300,67 +307,24 @@ export function Card({
   )
 }
 
-export function Rail({
-  title,
-  count,
-  shape = 'poster',
-  cards,
-  session,
-  trackOf,
-  onTrack,
-  onStatus,
-  onOpen,
-}: {
-  title: string
-  count?: string
-  shape?: 'wide' | 'poster'
-  cards: CardData[]
-  session: Session
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
-  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
-  onOpen: (card: CardData) => void
-}) {
-  if (cards.length === 0) return null
-  return (
-    <section className="section" aria-label={title}>
-      <div className="section-head">
-        <h2>{title}</h2>
-        {count && <span className="count">{count}</span>}
-      </div>
-      <div className="rail" data-shape={shape}>
-        {cards.map((card) => (
-          <Card
-            key={card.key}
-            card={card}
-            session={session}
-            shape={shape}
-            tracked={trackOf(card.key, card.name, card.year)}
-            onTrack={onTrack}
-            onStatus={onStatus}
-            onOpen={onOpen}
-          />
-        ))}
-      </div>
-    </section>
-  )
-}
-
 export function CardGrid({
   cards,
   session,
   shape = 'poster',
-  trackOf,
+  watchedOf,
+  onWatched,
   onTrack,
-  onStatus,
+  trackedOf,
   onOpen,
 }: {
   cards: CardData[]
   session: Session
   shape?: 'wide' | 'poster'
-  trackOf: (key: string, name?: string, year?: number) => TrackStatus | undefined
-  onTrack: (card: CardData) => void
-  onStatus?: (card: CardData, status: TrackStatus | undefined) => void
+  watchedOf?: (card: CardData) => boolean
+  onWatched?: (card: CardData, next: boolean) => void
+  /** Present only where adding to the catalogue is the point: search results. */
+  onTrack?: (card: CardData) => void
+  trackedOf?: (card: CardData) => boolean
   onOpen: (card: CardData) => void
 }) {
   return (
@@ -371,9 +335,10 @@ export function CardGrid({
           card={card}
           session={session}
           shape={shape}
-          tracked={trackOf(card.key, card.name, card.year)}
+          watched={watchedOf?.(card)}
+          onWatched={onWatched ? (next) => onWatched(card, next) : undefined}
+          tracked={trackedOf?.(card)}
           onTrack={onTrack}
-          onStatus={onStatus}
           onOpen={onOpen}
         />
       ))}
@@ -381,73 +346,34 @@ export function CardGrid({
   )
 }
 
-/** A function, not a constant: a module-level record froze the language at import. */
-export const statusLabel = (status: TrackStatus) => t(`status.${status}`)
-
-const STATUS_ORDER: TrackStatus[] = ['watching', 'later', 'done']
-const STATUS_ICON = { watching: IconWatching, later: IconLater, done: IconDone }
-
-/** Press order: no bookmark, then the three states, then back to no bookmark. */
-const CYCLE: (TrackStatus | undefined)[] = [undefined, 'later', 'watching', 'done']
-
-const nextLabel = (value: TrackStatus | undefined) => t(`status.next.${value ?? 'none'}`)
-
 /**
- * One button that shows the current state and cycles through it. A row of three
- * buttons asked the reader to parse a control before knowing the answer; this one
- * answers first, and only changes when pressed.
+ * One tick, watched or not. The same control in the detail hero and on every episode
+ * row, so a title with no file can still be marked as seen.
  */
-export function StatusCycle({
-  value,
+export function WatchedTick({
+  watched,
   onChange,
+  name,
   variant = 'full',
 }: {
-  value?: TrackStatus
-  onChange: (status: TrackStatus | undefined) => void
-  variant?: 'full' | 'compact'
+  watched: boolean
+  onChange: (next: boolean) => void
+  name: string
+  variant?: 'full' | 'mark'
 }) {
-  const [notice, setNotice] = useState<string | null>(null)
-  const timer = useRef<number | undefined>(undefined)
-
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearTimeout(timer.current)
-    },
-    [],
-  )
-
-  const index = CYCLE.indexOf(value)
-  const next = CYCLE[(index + 1) % CYCLE.length]
-  const Icon = value ? STATUS_ICON[value] : IconUntracked
-  const label = value ? statusLabel(value) : t('status.none')
-
-  const press = () => {
-    onChange(next)
-    setNotice(next ? statusLabel(next) : t('status.removed'))
-    if (timer.current) window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setNotice(null), 2200)
-  }
-
   return (
-    <span className="cycle" data-variant={variant} data-state={value ?? 'none'}>
-      <button
-        type="button"
-        className="cycle-btn"
-        onClick={press}
-        aria-label={
-          next
-            ? t('status.cycleAria', { label, next: statusLabel(next).toLowerCase() })
-            : t('status.cycleAriaRemove', { label })
-        }
-        title={nextLabel(value)}
-      >
-        <Icon />
-        {variant === 'full' && <span>{label}</span>}
-      </button>
-      <span className="cycle-toast" role="status" aria-live="polite" data-visible={notice !== null}>
-        {notice ?? ''}
-      </span>
-    </span>
+    <button
+      type="button"
+      className={variant === 'full' ? 'tick' : 'mark mark-btn'}
+      data-kind={variant === 'mark' ? (watched ? 'watched' : 'unwatched') : undefined}
+      aria-pressed={watched}
+      aria-label={watched ? t('card.watchedOn', { name }) : t('card.watchedOff', { name })}
+      title={watched ? t('card.watchedHintOn') : t('card.watchedHintOff')}
+      onClick={() => onChange(!watched)}
+    >
+      <IconDone />
+      {variant === 'full' && <span>{watched ? t('detail.watched') : t('detail.notWatched')}</span>}
+    </button>
   )
 }
 
@@ -473,25 +399,10 @@ export function EmptyState({
   )
 }
 
-export function RailSkeleton() {
-  return (
-    <section className="section" aria-hidden="true">
-      <div className="section-head">
-        <div className="skeleton" style={{ width: 180, height: 18 }} />
-      </div>
-      <div className="rail">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="skeleton" style={{ aspectRatio: '16 / 9' }} />
-        ))}
-      </div>
-    </section>
-  )
-}
-
-export function trackFromCard(card: CardData, status: TrackStatus): TrackEntry {
+/** The store entry for one card. `watched` is the only state a card can bring with it. */
+export function entryFromCard(card: CardData, watched = false): TrackEntry {
   return {
     key: card.key,
-    status,
     name: card.name,
     type: card.type,
     year: card.year,
@@ -499,6 +410,17 @@ export function trackFromCard(card: CardData, status: TrackStatus): TrackEntry {
     genres: card.genres,
     localId: card.localId,
     anime: card.anime,
+    providerIds: card.providerIds,
+    overview: card.overview,
     addedAt: Date.now(),
+    watched,
   }
 }
+
+/** Watched state for one episode: a tick stored here wins over the server's own flag. */
+export const episodeWatched = (
+  entry: TrackEntry | undefined,
+  season: number,
+  episode: number,
+  serverPlayed?: boolean,
+) => entry?.episodes?.[epKey(season, episode)] ?? serverPlayed === true
