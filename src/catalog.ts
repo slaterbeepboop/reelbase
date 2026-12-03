@@ -1,6 +1,7 @@
 import type { CatalogEntry, Item, Session } from './types'
 import { request } from './jellyfin'
 import { normalizeName, titleKey } from './identity'
+import { getLang } from './lang'
 
 /**
  * Only these two providers are used. OMDb answers every query with near-matches and
@@ -75,7 +76,10 @@ export async function searchCatalog(
       request<RemoteResult[]>(session.base, `/Items/RemoteSearch/${kind}`, {
         method: 'POST',
         token: session.token,
-        body: JSON.stringify({ SearchInfo: { Name: query, IncludePeople: false } }),
+        // Jellyfin's own remote search follows this language, so results match the toggle.
+        body: JSON.stringify({
+          SearchInfo: { Name: query, IncludePeople: false, MetadataLanguage: getLang() },
+        }),
       }).catch(() => [] as RemoteResult[]),
     ),
   )

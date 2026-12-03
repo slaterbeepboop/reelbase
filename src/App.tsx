@@ -12,6 +12,8 @@ import {
   setPlayed,
 } from './jellyfin'
 import { fetchTrailer, findCatalogEntry, searchCatalog } from './catalog'
+import { applyDocumentLang, episodeCount as episodeCountText, getLang, setLang, t, titleCount, useLang, type Lang } from './lang'
+import { fetchSeasonMeta, fetchTitleMeta, type EpisodeMeta, type TitleMeta } from './meta'
 import { IconAvailable, IconDone, IconLater, IconMissing, IconPlay, IconTracked, IconUntracked, IconWatching } from './icons'
 import {
   Card,
@@ -20,7 +22,6 @@ import {
   Poster,
   Rail,
   RailSkeleton,
-  STATUS_LABEL,
   StatusCycle,
   epCode,
   episodeCount,
@@ -29,6 +30,7 @@ import {
   itemToCard,
   progressOf,
   runtime,
+  statusLabel,
   trackFromCard,
   type CardData,
 } from './components'
@@ -56,6 +58,67 @@ type Route =
   | { view: 'catalog'; key: string; name: string }
   | { view: 'connect' }
 
+/**
+ * Outside metadata for one title, re-read on every language change. The source returns
+ * different text per language, and the module cache is keyed by it, so a switch costs
+ * one request per visible title and nothing after that.
+ */
+function useTitleMeta(item: Item | undefined, session: Session): TitleMeta | undefined {
+  const [meta, setMeta] = useState<TitleMeta | undefined>(undefined)
+  const lang = getLang()
+  const id = item?.Id ?? ''
+  const anime = item ? isAnime(item) : false
+  const type = item?.Type === 'Movie' ? 'Movie' : 'Series'
+  const name = item?.Name ?? ''
+  const year = item?.ProductionYear
+
+  useEffect(() => {
+    if (!item) {
+      setMeta(undefined)
+      return
+    }
+    let cancelled = false
+    void fetchTitleMeta(session, item.ProviderIds, { anime, type, name, year, lang }).then((found) => {
+      if (!cancelled) setMeta(found)
+    })
+    return () => {
+      cancelled = true
+    }
+    // Keyed on the id: a library refresh rebuilds the object without changing it.
+  }, [id, lang, session])
+
+  return meta
+}
+
+/** Episode text from TMDb, by episode number. Anime keeps the text Jellyfin stored. */
+function useSeasonMeta(
+  item: Item | undefined,
+  session: Session,
+  season: number,
+  enabled: boolean,
+): Map<number, EpisodeMeta> | undefined {
+  const [meta, setMeta] = useState<Map<number, EpisodeMeta> | undefined>(undefined)
+  const lang = getLang()
+  const id = item?.Id ?? ''
+  const tmdbId = item?.ProviderIds?.Tmdb
+
+  useEffect(() => {
+    if (!item || !enabled || !tmdbId) {
+      setMeta(undefined)
+      return
+    }
+    let cancelled = false
+    void fetchSeasonMeta(session, tmdbId, season, lang).then((found) => {
+      if (!cancelled) setMeta(found)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [id, tmdbId, season, lang, session, enabled])
+
+  return meta
+}
+
 const parseHash = (): Route => {
   const raw = location.hash.replace(/^#\/?/, '')
   const [path, qs] = raw.split('?')
@@ -72,6 +135,9 @@ const parseHash = (): Route => {
 const go = (hash: string) => {
   location.hash = hash
 }
+
+/** "Open search" buttons land on the header field itself, not on another page. */
+const focusSearch = () => document.getElementById('search')?.focus()
 
 const initialSession = (): Session => {
   const saved = readRawSession<Session>()
@@ -94,6 +160,11 @@ export default function App() {
   const [booting, setBooting] = useState(session.kind !== 'jellyfin')
   const [route, setRoute] = useState<Route>(parseHash)
   const [track, setTrack] = useState<TrackEntry[]>(readTrack)
+  const lang = useLang()
+
+  useEffect(() => {
+    applyDocumentLang()
+  }, [])
 
   useEffect(() => {
     const onHash = () => {
@@ -103,6 +174,22 @@ export default function App() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  // A session saved before the key existed still needs it, so the title pages can reach
+  // TMDb. Nothing else about the stored session is touched.
+  useEffect(() => {
+    if (session.kind !== 'jellyfin' || session.tmdbApiKey || configIgnored()) return
+    let cancelled = false
+    void loadServerConfig().then((config) => {
+      if (cancelled || !config?.tmdbApiKey) return
+      setSession((prev) =>
+        prev.kind === 'jellyfin' ? { ...prev, tmdbApiKey: config.tmdbApiKey } : prev,
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [session])
 
   // The install script leaves credentials behind so nobody has to type a password here.
   useEffect(() => {
@@ -252,6 +339,7 @@ export default function App() {
       <Header
         session={session}
         active={activeNav}
+        lang={lang}
         initialQuery={route.view === 'discover' ? route.q : ''}
         onSubmitSearch={(q) => go(q ? `#/?q=${encodeURIComponent(q)}` : '#/')}
       />
@@ -269,15 +357,18 @@ export default function App() {
 
         {!booting && load === 'error' && (
           <EmptyState
-            title="Server Jellyfin tidak menjawab"
-            body={`Panggilan ke ${session.kind === 'jellyfin' ? session.publicUrl : 'server'} gagal: ${error}`}
+            title={t('state.serverDown.title')}
+            body={t('state.serverDown.body', {
+              server: session.kind === 'jellyfin' ? session.publicUrl : t('state.serverDown.server'),
+              error,
+            })}
             action={
               <div className="actions">
                 <button type="button" className="btn btn-primary" onClick={() => setSession({ ...session })}>
-                  Coba lagi
+                  {t('common.retry')}
                 </button>
                 <a className="btn" href="#/hubungkan">
-                  Atur sambungan
+                  {t('state.serverDown.configure')}
                 </a>
               </div>
             }
@@ -383,11 +474,13 @@ export default function App() {
 function Header({
   session,
   active,
+  lang,
   initialQuery,
   onSubmitSearch,
 }: {
   session: Session
   active: string
+  lang: Lang
   initialQuery: string
   onSubmitSearch: (q: string) => void
 }) {
@@ -404,19 +497,19 @@ function Header({
   }, [])
 
   const links = [
-    { href: '#/', label: 'Jelajah', key: 'discover' },
-    { href: '#/film', label: 'Film', key: 'film' },
-    { href: '#/tv', label: 'TV', key: 'tv' },
-    { href: '#/anime', label: 'Anime', key: 'anime' },
-    { href: '#/daftar', label: 'Daftar', key: 'list' },
+    { href: '#/', label: t('nav.browse'), key: 'discover' },
+    { href: '#/film', label: t('nav.film'), key: 'film' },
+    { href: '#/tv', label: t('nav.tv'), key: 'tv' },
+    { href: '#/anime', label: t('nav.anime'), key: 'anime' },
+    { href: '#/daftar', label: t('nav.list'), key: 'list' },
   ]
 
   return (
     <header className="site-header" data-stuck={stuck}>
-      <a className="wordmark" href="#/" aria-label="Reelbase, ke perpustakaan">
+      <a className="wordmark" href="#/" aria-label={t('nav.home')}>
         Reelbase <span>jellyfin</span>
       </a>
-      <nav className="nav-links" aria-label="Navigasi utama">
+      <nav className="nav-links" aria-label={t('nav.main')}>
         {links.map((link) => (
           <a key={link.key} href={link.href} aria-current={active === link.key ? 'page' : undefined}>
             {link.label}
@@ -433,19 +526,32 @@ function Header({
           }}
         >
           <label className="sr-only" htmlFor="search">
-            Cari judul di TMDb dan AniDB
+            {t('header.searchLabel')}
           </label>
           <input
             id="search"
             type="search"
             value={query}
-            placeholder="Cari film, serial, anime"
+            placeholder={t('header.searchPlaceholder')}
             onChange={(event) => setQuery(event.target.value)}
           />
         </form>
+        <div className="lang-switch" role="group" aria-label={t('header.language')}>
+          {(['en', 'id'] as Lang[]).map((code) => (
+            <button
+              key={code}
+              type="button"
+              className="lang-btn"
+              aria-pressed={lang === code}
+              onClick={() => setLang(code)}
+            >
+              {code.toUpperCase()}
+            </button>
+          ))}
+        </div>
         <a className="chip-connect" href="#/hubungkan">
           <span className="dot" data-live={session.kind === 'jellyfin'} aria-hidden="true" />
-          {session.kind === 'jellyfin' ? session.userName : 'Luring'}
+          {session.kind === 'jellyfin' ? session.userName : t('header.offline')}
         </a>
       </div>
     </header>
@@ -469,15 +575,20 @@ function Discovery({
   onTrack: (card: CardData) => void
   onOpen: (card: CardData) => void
 }) {
+  // Picked above the early returns so the metadata hook below keeps a stable order.
+  const featuredItem =
+    resume[0] ?? [...items].sort((a, b) => (b.ProductionYear ?? 0) - (a.ProductionYear ?? 0))[0]
+  const featuredMeta = useTitleMeta(featuredItem, session)
+
   if (session.kind === 'offline') {
     return (
       <EmptyState
-        title="Belum tersambung ke Jellyfin"
-        body="Reelbase membaca katalog dari server Jellyfin. Sambungkan dulu, atau jalankan scripts/install.sh untuk menyiapkan server beserta akunnya."
+        title={t('state.notConnected.title')}
+        body={t('state.notConnected.body')}
         action={
           <div className="actions">
             <a className="btn btn-primary" href="#/hubungkan">
-              Hubungkan Jellyfin
+              {t('state.notConnected.action')}
             </a>
           </div>
         }
@@ -488,17 +599,17 @@ function Discovery({
   if (items.length === 0) {
     return (
       <EmptyState
-        title="Pustaka masih kosong"
-        body="Server tersambung, tapi belum ada film atau serial di dalamnya. Taruh berkas di folder media lalu pindai ulang, atau jalankan scripts/seed.sh untuk mengisi tiga judul contoh dengan metadata dari TMDb dan AniDB."
+        title={t('state.emptyLibrary.title')}
+        body={t('state.emptyLibrary.body')}
         action={
           <div className="actions">
             {serverDashboardUrl(session) && (
               <a className="btn btn-primary" href={serverDashboardUrl(session)} target="_blank" rel="noreferrer">
-                Buka pengaturan library Jellyfin
+                {t('state.emptyLibrary.dashboard')}
               </a>
             )}
             <a className="btn" href="#/">
-              Cari judul
+              {t('state.emptyLibrary.search')}
             </a>
           </div>
         }
@@ -512,8 +623,6 @@ function Discovery({
   const series = cards.filter((card) => card.type === 'Series' && !card.anime)
   const anime = cards.filter((card) => card.anime)
 
-  const featuredItem =
-    resume[0] ?? [...items].sort((a, b) => (b.ProductionYear ?? 0) - (a.ProductionYear ?? 0))[0]
   const featured = itemToCard(featuredItem)
   const featuredProgress = progressOf(featuredItem)
   const play = playUrl(session, featuredItem)
@@ -535,20 +644,20 @@ function Discovery({
     <>
       {configError && (
         <div className="notice">
-          <strong>Perhatian</strong>
+          <strong>{t('common.notice')}</strong>
           <p>{configError}</p>
           <a className="link-more" href="#/hubungkan">
-            Atur sambungan
+            {t('state.serverDown.configure')}
           </a>
         </div>
       )}
 
-      <section className="billboard" aria-label={`Sorotan: ${featured.name}`}>
+      <section className="billboard" aria-label={t('discover.featuredAria', { name: featured.name })}>
         <div className="billboard-media">
           <Poster card={featured} session={session} kind="backdrop" width={1600} eager />
         </div>
         <div className="billboard-body">
-          <p className="eyebrow">{featuredProgress > 0 ? 'Lanjut tonton' : 'Sorotan'}</p>
+          <p className="eyebrow">{featuredProgress > 0 ? t('discover.resume') : t('discover.featured')}</p>
           <h1>{featured.name}</h1>
           <div className="meta-line">
             {[
@@ -556,11 +665,11 @@ function Discovery({
               featured.year ? String(featured.year) : '',
               featuredItem.Type === 'Series'
                 ? episodeCount(featuredItem)
-                  ? `${episodeCount(featuredItem)} episode`
+                  ? episodeCountText(episodeCount(featuredItem) ?? 0)
                   : ''
                 : runtime(featuredItem.RunTimeTicks),
               featuredItem.OfficialRating ?? '',
-              ...(featured.genres?.slice(0, 2) ?? []),
+              ...((featuredMeta?.genres ?? featured.genres)?.slice(0, 2) ?? []),
             ]
               .filter(Boolean)
               .map((part, index) => (
@@ -570,24 +679,35 @@ function Discovery({
                 </span>
               ))}
           </div>
-          <p className="overview">{featuredItem.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
+          <p className="overview">{featuredMeta?.overview ?? featuredItem.Overview ?? t('overview.serverEmpty')}</p>
           <div className="actions">
             {play && (
               <a className="btn btn-primary" href={play} target="_blank" rel="noreferrer">
-                {featuredProgress > 0 ? 'Lanjut tonton di Jellyfin' : 'Putar di Jellyfin'}
+                {featuredProgress > 0 ? t('discover.playResume') : t('discover.play')}
               </a>
             )}
             <a className="btn" href={`#/judul/${featuredItem.Id}`}>
-              Lihat detail
+              {t('discover.details')}
             </a>
           </div>
         </div>
       </section>
 
-      <Rail title="Lanjut tonton" count={resumeCards.length ? `${resumeCards.length} judul` : undefined} cards={resumeCards} {...railProps} />
-      <Rail title="Film" count={`${films.length} judul`} cards={films} {...railProps} />
-      <Rail title="Serial" count={`${series.length} judul`} cards={series} {...railProps} />
-      <Rail title="Anime" count={`${anime.length} judul`} shape="poster" cards={anime} {...railProps} />
+      <Rail
+        title={t('discover.resume')}
+        count={resumeCards.length ? titleCount(resumeCards.length) : undefined}
+        cards={resumeCards}
+        {...railProps}
+      />
+      <Rail title={t('type.film')} count={titleCount(films.length)} cards={films} {...railProps} />
+      <Rail title={t('type.series')} count={titleCount(series.length)} cards={series} {...railProps} />
+      <Rail
+        title={t('type.anime')}
+        count={titleCount(anime.length)}
+        shape="poster"
+        cards={anime}
+        {...railProps}
+      />
       {genreRails.map(([genre, list]) => (
         <Rail key={genre} title={genre} cards={list} {...railProps} />
       ))}
@@ -620,7 +740,7 @@ function SearchResults({
   useEffect(() => {
     if (session.kind !== 'jellyfin') {
       setState('error')
-      setMessage('Pencarian butuh sambungan Jellyfin, karena katalog TMDb dan AniDB diambil lewat server itu.')
+      setMessage(t('search.messageNoServer'))
       return
     }
     const term = query.trim()
@@ -650,11 +770,11 @@ function SearchResults({
   if (session.kind !== 'jellyfin') {
     return (
       <EmptyState
-        title="Pencarian butuh server"
-        body="Katalog film, serial, dan anime diambil lewat Jellyfin, yang sudah memegang kunci TMDb dan AniDB. Sambungkan dulu."
+        title={t('search.needsServer.title')}
+        body={t('search.needsServer.body')}
         action={
           <a className="btn btn-primary" href="#/hubungkan">
-            Hubungkan Jellyfin
+            {t('state.notConnected.action')}
           </a>
         }
       />
@@ -665,12 +785,9 @@ function SearchResults({
     return (
       <>
         <div className="page-head">
-          <h1>Cari judul</h1>
+          <h1>{t('search.title')}</h1>
         </div>
-        <EmptyState
-          title="Ketik minimal dua huruf di kolom kanan atas"
-          body="Hasilnya datang dari TMDb untuk film dan serial, dan AniDB untuk anime. Setiap kartu membawa dua tanda: berkasnya ada di Jellyfin atau belum, dan sudah kamu tandai atau belum. Tekan penanda di kartu untuk menyimpannya ke Daftar."
-        />
+        <EmptyState title={t('search.tooShort.title')} body={t('search.tooShort.body')} />
       </>
     )
   }
@@ -684,12 +801,12 @@ function SearchResults({
   return (
     <>
       <div className="page-head">
-        <h1>Cari judul</h1>
+        <h1>{t('search.title')}</h1>
       </div>
 
-      <div className="filters" role="group" aria-label="Saring hasil">
+      <div className="filters" role="group" aria-label={t('search.filterAria')}>
         <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-          Semua <span className="tally">{counts.all}</span>
+          {t('common.all')} <span className="tally">{counts.all}</span>
         </button>
         <button
           type="button"
@@ -697,10 +814,10 @@ function SearchResults({
           aria-pressed={filter === 'available'}
           onClick={() => setFilter('available')}
         >
-          <IconAvailable /> Tersedia <span className="tally">{counts.available}</span>
+          <IconAvailable /> {t('common.available')} <span className="tally">{counts.available}</span>
         </button>
         <button type="button" className="filter" aria-pressed={filter === 'missing'} onClick={() => setFilter('missing')}>
-          <IconMissing /> Belum ada <span className="tally">{counts.missing}</span>
+          <IconMissing /> {t('common.missing')} <span className="tally">{counts.missing}</span>
         </button>
         <span className="query-echo">“{query.trim()}”</span>
       </div>
@@ -715,11 +832,11 @@ function SearchResults({
 
       {state === 'error' && (
         <EmptyState
-          title="Pencarian gagal"
-          body={`${message} Coba lagi sebentar, atau periksa sambungan ke Jellyfin.`}
+          title={t('search.failed.title')}
+          body={t('search.failed.body', { message })}
           action={
             <button type="button" className="btn" onClick={() => setAttempt((n) => n + 1)}>
-              Coba lagi
+              {t('common.retry')}
             </button>
           }
         />
@@ -727,16 +844,12 @@ function SearchResults({
 
       {state === 'ready' && visible.length === 0 && (
         <EmptyState
-          title={cards.length === 0 ? `Tidak ada hasil untuk “${query.trim()}”` : 'Tidak ada di filter ini'}
-          body={
-            cards.length === 0
-              ? 'Coba kata yang lebih pendek, atau ejaan judul dalam bahasa aslinya.'
-              : 'Lepas filter untuk melihat semua hasil.'
-          }
+          title={cards.length === 0 ? t('search.noResults', { query: query.trim() }) : t('search.noFilter')}
+          body={cards.length === 0 ? t('search.noResults.body') : t('search.noFilter.body')}
           action={
             cards.length > 0 ? (
               <button type="button" className="btn" onClick={() => setFilter('all')}>
-                Tampilkan semua
+                {t('common.showAll')}
               </button>
             ) : undefined
           }
@@ -769,7 +882,7 @@ function Browse({
 }) {
   const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all')
 
-  const label = kind === 'film' ? 'Film' : kind === 'tv' ? 'TV' : 'Anime'
+  const label = t(`nav.${kind === 'film' ? 'film' : kind === 'tv' ? 'tv' : 'anime'}`)
   const wanted = (card: CardData) =>
     kind === 'anime'
       ? card.anime
@@ -805,9 +918,9 @@ function Browse({
         <h1>{label}</h1>
       </div>
 
-      <div className="filters" role="group" aria-label="Saring">
+      <div className="filters" role="group" aria-label={t('browse.filterAria')}>
         <button type="button" className="filter" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-          Semua <span className="tally">{counts.all}</span>
+          {t('common.all')} <span className="tally">{counts.all}</span>
         </button>
         <button
           type="button"
@@ -815,29 +928,29 @@ function Browse({
           aria-pressed={filter === 'available'}
           onClick={() => setFilter('available')}
         >
-          <IconAvailable /> Tersedia <span className="tally">{counts.available}</span>
+          <IconAvailable /> {t('common.available')} <span className="tally">{counts.available}</span>
         </button>
         <button type="button" className="filter" aria-pressed={filter === 'missing'} onClick={() => setFilter('missing')}>
-          <IconMissing /> Belum ada <span className="tally">{counts.missing}</span>
+          <IconMissing /> {t('common.missing')} <span className="tally">{counts.missing}</span>
         </button>
       </div>
 
       {counts.all === 0 ? (
         <EmptyState
-          title={`Belum ada ${label.toLowerCase()} sama sekali`}
-          body="Cari judulnya di kolom kanan atas, lalu tekan penanda di kartunya. Yang belum ada berkasnya tetap muncul di sini sebagai mosaik kecil, jadi kamu tahu apa yang perlu diunduh."
+          title={t('browse.empty.title', { label: label.toLowerCase() })}
+          body={t('browse.empty.body')}
           action={
-            <a className="btn btn-primary" href="#/">
-              Buka pencarian
-            </a>
+            <button type="button" className="btn btn-primary" onClick={focusSearch}>
+              {t('browse.openSearch')}
+            </button>
           }
         />
       ) : (
         <>
           {showOnDisk && onDisk.length > 0 && (
-            <section className="shelf" aria-label={`${label} yang ada di Jellyfin`}>
+            <section className="shelf" aria-label={t('browse.onDiskAria', { label })}>
               <div className="shelf-head">
-                <h2>Ada di Jellyfin</h2>
+                <h2>{t('browse.onDisk')}</h2>
                 <span className="count">{onDisk.length}</span>
               </div>
               <div className="rail" data-shape="poster">
@@ -857,9 +970,9 @@ function Browse({
           )}
 
           {showTracked && onlyTracked.length > 0 && (
-            <section className="shelf" aria-label="Di Daftar, berkasnya belum ada">
+            <section className="shelf" aria-label={t('browse.trackedAria')}>
               <div className="shelf-head">
-                <h2>Di Daftar, belum ada</h2>
+                <h2>{t('browse.tracked')}</h2>
                 <span className="count">{onlyTracked.length}</span>
               </div>
               <div className="collage">
@@ -880,15 +993,11 @@ function Browse({
 
           {filter !== 'all' && (filter === 'available' ? onDisk.length === 0 : onlyTracked.length === 0) && (
             <EmptyState
-              title={filter === 'available' ? 'Tidak ada yang tersedia' : 'Tidak ada yang menunggu'}
-              body={
-                filter === 'available'
-                  ? 'Semua judul di halaman ini berkasnya belum ada di Jellyfin.'
-                  : 'Tidak ada judul di Daftar yang belum punya berkas.'
-              }
+              title={filter === 'available' ? t('browse.noneAvailable.title') : t('browse.noneWaiting.title')}
+              body={filter === 'available' ? t('browse.noneAvailable.body') : t('browse.noneWaiting.body')}
               action={
                 <button type="button" className="btn" onClick={() => setFilter('all')}>
-                  Tampilkan semua
+                  {t('common.showAll')}
                 </button>
               }
             />
@@ -949,15 +1058,16 @@ function TrackList({
     return (
       <>
         <div className="page-head">
-          <h1>Daftar</h1>
+          <h1>{t('nav.list')}</h1>
+          <p>{t('list.lead')}</p>
         </div>
         <EmptyState
-          title="Belum ada yang ditandai"
-          body="Ketik judul di kolom pencarian kanan atas, lalu tekan penanda di kartunya. Judul yang belum ada berkasnya tetap tersimpan di sini, jadi ini juga daftar belanja."
+          title={t('list.empty.title')}
+          body={t('list.empty.body')}
           action={
-            <a className="btn btn-primary" href="#/">
-              Buka pencarian
-            </a>
+            <button type="button" className="btn btn-primary" onClick={focusSearch}>
+              {t('browse.openSearch')}
+            </button>
           }
         />
       </>
@@ -967,15 +1077,16 @@ function TrackList({
   return (
     <>
       <div className="page-head">
-        <h1>Daftar</h1>
+        <h1>{t('nav.list')}</h1>
+        <p>{t('list.lead')}</p>
       </div>
       {buckets.map((status) => {
         const list = unique.filter((entry) => entry.status === status)
         if (list.length === 0) return null
         return (
-          <section key={status} className="shelf" aria-label={STATUS_LABEL[status]}>
+          <section key={status} className="shelf" aria-label={statusLabel(status)}>
             <div className="shelf-head">
-              <h2>{STATUS_LABEL[status]}</h2>
+              <h2>{statusLabel(status)}</h2>
               <span className="count">{list.length}</span>
             </div>
             <div className="rail" data-shape="poster">
@@ -1028,6 +1139,8 @@ function TitlePage({
   const [season, setSeason] = useState(1)
   const [state, setState] = useState<'idle' | 'loading' | 'error' | 'ready'>('idle')
   const [error, setError] = useState('')
+  const titleMeta = useTitleMeta(item, session)
+  const seasonMeta = useSeasonMeta(item, session, season, item?.Type === 'Series' && !isAnime(item))
 
   useEffect(() => {
     if (!item || item.Type !== 'Series' || session.kind !== 'jellyfin') return
@@ -1053,11 +1166,11 @@ function TitlePage({
   if (!item) {
     return (
       <EmptyState
-        title="Judul tidak ditemukan"
-        body="Judul ini tidak ada di pustaka yang sedang dimuat. Kembali ke perpustakaan dan pilih judul lain."
+        title={t('detail.notFound.title')}
+        body={t('detail.notFound.body')}
         action={
           <a className="btn btn-primary" href="#/">
-            Kembali ke perpustakaan
+            {t('detail.backToLibrary')}
           </a>
         }
       />
@@ -1099,9 +1212,9 @@ function TitlePage({
         </div>
         <div>
           <p className="eyebrow">
-            {isAnime(item) ? 'Anime' : isSeries ? 'Serial' : 'Film'}
+            {isAnime(item) ? t('type.anime') : isSeries ? t('type.series') : t('type.film')}
             <span className="eyebrow-state">
-              <IconAvailable /> Ada di Jellyfin
+              <IconAvailable /> {t('detail.inJellyfin')}
             </span>
           </p>
           <h1>{item.Name}</h1>
@@ -1111,12 +1224,12 @@ function TitlePage({
               item.ProductionYear ? String(item.ProductionYear) : '',
               isSeries
                 ? episodeCount(item)
-                  ? `${episodeCount(item)} episode`
+                  ? episodeCountText(episodeCount(item) ?? 0)
                   : ''
                 : runtime(item.RunTimeTicks),
               item.OfficialRating ?? '',
               item.Studios?.[0]?.Name ?? '',
-              ...(item.Genres ?? []),
+              ...(titleMeta?.genres ?? item.Genres ?? []),
             ]
               .filter(Boolean)
               .map((part, index) => (
@@ -1127,7 +1240,7 @@ function TitlePage({
               ))}
           </div>
           {item.Taglines?.[0] && <p className="tagline">“{item.Taglines[0]}”</p>}
-          <p className="overview">{item.Overview ?? 'Server belum punya sinopsis untuk judul ini.'}</p>
+          <p className="overview">{titleMeta?.overview ?? item.Overview ?? t('overview.serverEmpty')}</p>
           <div className="actions">
             {play && (
               <a
@@ -1135,10 +1248,10 @@ function TitlePage({
                 href={play}
                 target="_blank"
                 rel="noreferrer"
-                aria-label={`Putar ${item.Name} di Jellyfin`}
+                aria-label={t('card.play', { name: item.Name })}
               >
                 <IconPlay />
-                {progressOf(item) > 0 ? 'Lanjut tonton' : 'Putar'}
+                {progressOf(item) > 0 ? t('detail.resume') : t('detail.play')}
               </a>
             )}
             <button
@@ -1148,17 +1261,17 @@ function TitlePage({
               onClick={() => void onFavorite(item, !item.UserData?.IsFavorite)}
               aria-label={
                 item.UserData?.IsFavorite
-                  ? `Hapus ${item.Name} dari favorit Jellyfin`
-                  : `Simpan ${item.Name} ke favorit Jellyfin`
+                  ? t('detail.favoriteRemove', { name: item.Name })
+                  : t('detail.favoriteAdd', { name: item.Name })
               }
-              title="Favorit Jellyfin, bukan Daftar di sini"
+              title={t('detail.favoriteHint')}
             >
               {item.UserData?.IsFavorite ? <IconTracked /> : <IconUntracked />}
-              Favorit
+              {t('detail.favorite')}
             </button>
           </div>
           <div className="status-field">
-            <span className="status-label">Di Daftar</span>
+            <span className="status-label">{t('status.label')}</span>
             <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
           </div>
         </div>
@@ -1167,9 +1280,9 @@ function TitlePage({
       <TrailerBlock session={session} providerIds={item.ProviderIds} type={card.type} name={item.Name} />
 
       {actors.length > 0 && (
-        <section className="section" aria-label="Pemain">
+        <section className="section" aria-label={t('detail.cast')}>
           <div className="section-head">
-            <h2>Pemain</h2>
+            <h2>{t('detail.cast')}</h2>
           </div>
           <ul className="cast">
             {actors.map((person) => (
@@ -1184,7 +1297,7 @@ function TitlePage({
 
       {isSeries && (
         <>
-          <div className="seasons" role="tablist" aria-label="Musim">
+          <div className="seasons" role="tablist" aria-label={t('detail.seasons')}>
             {seasons.map((n) => {
               const total = episodes.filter((episode) => (episode.ParentIndexNumber ?? 1) === n).length
               return (
@@ -1196,7 +1309,7 @@ function TitlePage({
                   aria-selected={season === n}
                   onClick={() => setSeason(n)}
                 >
-                  Musim {n} <span className="season-count">{total}</span>
+                  {t('detail.season', { n })} <span className="season-count">{total}</span>
                 </button>
               )
             })}
@@ -1209,12 +1322,15 @@ function TitlePage({
             </div>
           )}
           {state === 'error' && (
-            <EmptyState title="Daftar episode gagal dimuat" body={`Server menolak permintaan episode: ${error}`} />
+            <EmptyState
+              title={t('detail.episodesFailed.title')}
+              body={t('detail.episodesFailed.body', { error })}
+            />
           )}
           {state === 'ready' && seasonEpisodes.length === 0 && (
             <EmptyState
-              title="Musim ini kosong"
-              body="Server tidak mengembalikan episode untuk musim ini. Cek apakah berkas episodenya sudah dipindai di Jellyfin."
+              title={t('detail.seasonEmpty.title')}
+              body={t('detail.seasonEmpty.body')}
             />
           )}
           {state === 'ready' && seasonEpisodes.length > 0 && (
@@ -1226,8 +1342,12 @@ function TitlePage({
                   </div>
                   <div className="ep-body">
                     <span className="ep-code mono">{epCode(episode)}</span>
-                    <h3 className="ep-title">{episode.Name}</h3>
-                    <p className="ep-overview">{episode.Overview ?? 'Belum ada sinopsis episode.'}</p>
+                    <h3 className="ep-title">{seasonMeta?.get(episode.IndexNumber ?? -1)?.name ?? episode.Name}</h3>
+                    <p className="ep-overview">
+                      {seasonMeta?.get(episode.IndexNumber ?? -1)?.overview ??
+                        episode.Overview ??
+                        t('overview.episodeEmpty')}
+                    </p>
                   </div>
                   <div className="ep-side">
                     {playUrl(session, episode) && (
@@ -1236,8 +1356,8 @@ function TitlePage({
                         href={playUrl(session, episode)}
                         target="_blank"
                         rel="noreferrer"
-                        aria-label={`Putar ${epCode(episode)} ${episode.Name} di Jellyfin`}
-                        title="Putar di Jellyfin"
+                        aria-label={t('detail.episodePlay', { code: epCode(episode), name: episode.Name })}
+                        title={t('card.playShort')}
                       >
                         <IconPlay />
                       </a>
@@ -1247,9 +1367,13 @@ function TitlePage({
                       type="button"
                       className="ep-watched"
                       aria-pressed={episode.UserData?.Played === true}
-                      aria-label={`Tandai ${epCode(episode)} ${episode.Name} ${
-                        episode.UserData?.Played ? 'belum ditonton' : 'sudah ditonton'
-                      }`}
+                      aria-label={t('detail.episodeWatched', {
+                        code: epCode(episode),
+                        name: episode.Name,
+                        state: episode.UserData?.Played
+                          ? t('detail.episodeWatchedOff')
+                          : t('detail.episodeWatchedOn'),
+                      })}
                       onClick={() => void toggleWatched(episode)}
                     >
                       {episode.UserData?.Played ? '✓' : '○'}
@@ -1292,16 +1416,16 @@ function TrailerBlock({
   if (!trailer) return null
 
   return (
-    <section className="section" aria-label="Trailer">
+    <section className="section" aria-label={t('trailer.title')}>
       <div className="section-head">
-        <h2>Trailer</h2>
+        <h2>{t('trailer.title')}</h2>
         <span className="count">{trailer.name}</span>
       </div>
       {playing ? (
         <div className="trailer-frame">
           <iframe
             src={trailer.url}
-            title={`Trailer ${name}`}
+            title={t('trailer.frame', { name })}
             width={960}
             height={540}
             allow="accelerometer; encrypted-media; picture-in-picture"
@@ -1311,7 +1435,7 @@ function TrailerBlock({
         </div>
       ) : (
         <button type="button" className="btn" onClick={() => setPlaying(true)}>
-          Putar trailer
+          {t('trailer.play')}
         </button>
       )}
     </section>
@@ -1373,20 +1497,20 @@ function CatalogPage({
   }
 
   if (state === 'error') {
-    return <EmptyState title="Gagal memuat data judul" body={`Server menjawab dengan galat: ${error}`} />
+    return <EmptyState title={t('catalog.failed.title')} body={t('catalog.failed.body', { error })} />
   }
 
   if (state === 'missing' || !entry) {
     return (
       <EmptyState
-        title="Data judul tidak tersedia lagi"
-        body="Halaman ini butuh nama judul di alamatnya. Cari ulang judulnya di kolom pencarian kanan atas, lalu buka dari hasilnya."
-        action={
-          <a className="btn btn-primary" href="#/">
-            Buka pencarian
-          </a>
-        }
-      />
+        title={t('catalog.gone.title')}
+          body={t('catalog.gone.body')}
+          action={
+            <button type="button" className="btn btn-primary" onClick={focusSearch}>
+              {t('browse.openSearch')}
+            </button>
+          }
+        />
     )
   }
 
@@ -1404,10 +1528,11 @@ function CatalogPage({
         </div>
         <div>
           <p className="eyebrow">
-            {entry.anime ? 'Anime' : entry.type === 'Series' ? 'Serial' : 'Film'} · {entry.source}
+            {entry.anime ? t('type.anime') : entry.type === 'Series' ? t('type.series') : t('type.film')} ·{' '}
+            {entry.source}
             <span className="eyebrow-state" data-state={entry.availability}>
               {entry.availability === 'available' ? <IconAvailable /> : <IconMissing />}
-              {entry.availability === 'available' ? 'Ada di Jellyfin' : 'Belum ada di Jellyfin'}
+              {entry.availability === 'available' ? t('detail.inJellyfin') : t('detail.notInJellyfin')}
             </span>
           </p>
           <h1>{entry.name}</h1>
@@ -1421,20 +1546,17 @@ function CatalogPage({
                 </span>
               ))}
           </div>
-          <p className="overview">{entry.overview ?? 'Sumber katalog tidak menyertakan sinopsis untuk judul ini.'}</p>
+          <p className="overview">{entry.overview ?? t('overview.catalogEmpty')}</p>
           <div className="actions">
             <a className="btn" href="#/">
-              Kembali ke pencarian
+              {t('detail.backToSearch')}
             </a>
           </div>
           <div className="status-field">
-            <span className="status-label">Di Daftar</span>
+            <span className="status-label">{t('status.label')}</span>
             <StatusCycle value={tracked} onChange={(next) => onStatus(card, next)} />
           </div>
-          <p className="hint">
-            Berkasnya belum ada di Jellyfin. Taruh berkas di folder media lalu pindai ulang library, dan judul ini
-            akan muncul di Perpustakaan dengan poster serta sinopsis yang sama.
-          </p>
+          <p className="hint">{t('detail.missingHint')}</p>
         </div>
       </section>
 
@@ -1477,9 +1599,7 @@ function Connect({
           : address
     if (isRelative && !playAddress) {
       setBusy(false)
-      setError(
-        'Alamat relatif hanya untuk membaca katalog lewat proxy. Isi alamat lengkap (mis. http://100.x.x.x:8096) supaya tombol putar bisa membuka Jellyfin, atau jalankan scripts/install.sh.',
-      )
+      setError(t('connect.relativeError'))
       return
     }
     try {
@@ -1490,7 +1610,7 @@ function Connect({
       onDone(next)
     } catch (err) {
       const detail = (err as Error).message.replace(/\.+$/, '')
-      setError(`Tidak bisa masuk ke ${address}: ${detail}. Periksa alamat, nama pengguna, dan kata sandi.`)
+      setError(t('connect.failed', { address, detail }))
     } finally {
       setBusy(false)
     }
@@ -1499,18 +1619,18 @@ function Connect({
   return (
     <>
       <div className="page-head">
-        <h1>Hubungkan Jellyfin</h1>
+        <h1>{t('connect.title')}</h1>
         <p>
           {session.kind === 'jellyfin'
-            ? `Sedang terhubung ke ${session.base} sebagai ${session.userName}. Halaman ini hanya perlu dibuka kalau mau mengganti server atau akun.`
-            : 'Reelbase membaca katalog dari Jellyfin dan memutar lewat Jellyfin. Tidak ada pemutar kedua di sini.'}
+            ? t('connect.connected', { base: session.base, name: session.userName })
+            : t('connect.intro')}
         </p>
       </div>
       <div className="panel" style={{ marginTop: 22 }}>
         <form onSubmit={submit}>
           {error && <p className="form-error">{error}</p>}
           <label className="field">
-            <span>Alamat server</span>
+            <span>{t('connect.server')}</span>
             <input
               type="text"
               inputMode="url"
@@ -1518,17 +1638,14 @@ function Connect({
               onChange={(event) => setBase(event.target.value)}
               required
               spellCheck={false}
-              placeholder="http://localhost:8096 atau /jellyfin"
+              placeholder={t('connect.serverPlaceholder')}
             />
-            <small>
-              URL penuh, atau path yang diteruskan dev server seperti <code>/jellyfin</code>. Tanpa garis miring di
-              akhir.
-            </small>
+            <small>{t('connect.serverHint')}</small>
           </label>
 
-          <div className="status-row" role="group" aria-label="Cara masuk" style={{ marginBottom: 16 }}>
+          <div className="status-row" role="group" aria-label={t('connect.modeAria')} style={{ marginBottom: 16 }}>
             <button type="button" className="btn" aria-pressed={mode === 'login'} onClick={() => setMode('login')}>
-              Nama pengguna
+              {t('connect.username')}
             </button>
             <button type="button" className="btn" aria-pressed={mode === 'key'} onClick={() => setMode('key')}>
               API key
@@ -1538,7 +1655,7 @@ function Connect({
           {mode === 'login' ? (
             <>
               <label className="field">
-                <span>Nama pengguna</span>
+                <span>{t('connect.username')}</span>
                 <input
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
@@ -1547,7 +1664,7 @@ function Connect({
                 />
               </label>
               <label className="field">
-                <span>Kata sandi</span>
+                <span>{t('connect.password')}</span>
                 <input
                   type="password"
                   value={password}
@@ -1558,7 +1675,7 @@ function Connect({
             </>
           ) : (
             <label className="field">
-              <span>API key</span>
+              <span>{t('connect.apiKey')}</span>
               <input
                 type="password"
                 value={apiKey}
@@ -1566,17 +1683,17 @@ function Connect({
                 required
                 spellCheck={false}
               />
-              <small>Buat di Dasbor Jellyfin, bagian Kunci API.</small>
+              <small>{t('connect.apiKeyHint')}</small>
             </label>
           )}
 
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={busy}>
-              {busy ? 'Menghubungkan…' : 'Hubungkan'}
+              {busy ? t('connect.busy') : t('connect.submit')}
             </button>
             {session.kind !== 'jellyfin' && (
               <button type="button" className="btn" onClick={onOffline}>
-                Tetap luring
+                {t('connect.stayOffline')}
               </button>
             )}
           </div>
@@ -1584,14 +1701,11 @@ function Connect({
         {session.kind === 'jellyfin' && (
           <div className="actions" style={{ marginTop: 14 }}>
             <button type="button" className="btn" onClick={onOffline}>
-              Putuskan sambungan
+              {t('connect.disconnect')}
             </button>
           </div>
         )}
-        <p className="hint">
-          Script install menaruh akun Jellyfin di <code>reelbase.config.json</code>, jadi app masuk sendiri tanpa
-          form ini. Tambahkan <code>tmdbApiKey</code> di berkas itu untuk mengaktifkan trailer.
-        </p>
+        <p className="hint">{t('connect.hint')}</p>
       </div>
     </>
   )

@@ -57,9 +57,12 @@ FIRST_USER=""
 
 if [ "$WIZARD" != "true" ]; then
   say "menyelesaikan wizard awal Jellyfin"
+  # Metadata in English: TMDb and AniDB return far more complete English text than
+  # Indonesian, and the app's ID switch only translates its own chrome, not the server's
+  # titles. A library that inherits this setting follows it on every later scan.
   curl -fsS -X POST "$JELLYFIN_URL/Startup/Configuration" \
     -H 'Content-Type: application/json' \
-    -d '{"UICulture":"en-US","MetadataCountryCode":"ID","PreferredMetadataLanguage":"id"}' >/dev/null
+    -d '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}' >/dev/null
 
   # This build creates the first account on this GET, passwordless. Ask for it before
   # finishing the wizard: afterwards the endpoint needs auth and returns 401.

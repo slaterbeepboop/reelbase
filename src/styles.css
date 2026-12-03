@@ -205,6 +205,44 @@ button:disabled,
   border-color: var(--line-strong);
 }
 
+/* Two segments, one choice. The selected one inverts, so the state reads without colour. */
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.lang-btn {
+  height: 100%;
+  padding: 0 10px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px var(--font);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.lang-btn:hover {
+  color: var(--text);
+}
+
+.lang-btn[aria-pressed='true'] {
+  background: var(--text);
+  color: var(--ink-0);
+}
+
+.lang-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .dot {
   width: 7px;
   height: 7px;
@@ -1393,8 +1431,21 @@ button:disabled,
 /* mobile */
 
 @media (max-width: 860px) {
+  /* Search is the only way into Daftar, so on a phone it keeps a row of its own
+     instead of disappearing with the rest of the header tools. */
+  .site-header {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+
   .search-field {
-    display: none;
+    order: 3;
+    width: 100%;
+    height: 42px;
+  }
+
+  .search-field input {
+    width: 100%;
   }
 
   .detail-hero {
@@ -1680,6 +1731,7 @@ button:disabled,
 .cycle-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-height: 38px;
   padding: 0 13px;

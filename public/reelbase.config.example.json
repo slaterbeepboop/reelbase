@@ -1,5 +1,6 @@
 {
   "baseUrl": "http://localhost:8096",
   "username": "reelbase",
-  "password": "reelbase"
+  "password": "reelbase",
+  "tmdbApiKey": ""
 }
