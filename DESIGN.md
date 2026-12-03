@@ -8,7 +8,7 @@ hal yang sering dicampur jadi satu daftar:
 
 | Konsep | Pertanyaan yang dijawab | Sumbernya |
 | --- | --- | --- |
-| Katalog | Judul apa saja yang saya lacak? | `localStorage` di peramban |
+| Katalog | Judul apa saja yang saya lacak? | SQLite di mesin ini |
 | Tersedia | Berkasnya ada di Jellyfin sekarang? | Pustaka Jellyfin |
 
 ## Keputusan
@@ -26,14 +26,35 @@ tidak ada halaman yang membacanya.
 
 Akibatnya:
 
-- Halaman Film, TV, dan Anime membaca katalog, bukan pustaka. Isinya sama di perangkat mana pun yang
-  katalognya sama, bukan di perangkat mana pun yang servernya hidup.
+- Halaman Film, TV, dan Anime membaca katalog, bukan pustaka. Katalognya satu, di server, jadi semua
+  perangkat melihat daftar yang sama.
 - Setiap kartu membawa dua penanda: cloud coret kalau berkasnya tidak ada, dan centang untuk sudah
   ditonton.
 - Kartu tanpa berkas tidak punya tombol putar. Yang tersisa hanya centang, dan centang itu tetap
-  bekerja karena disimpan di peramban.
+  bekerja karena disimpan di katalog.
 - Ketersediaan tidak pernah disimpan. Berkas yang muncul belakangan langsung membuat kartu yang sama
   bisa diputar, tanpa menyentuh katalog.
+
+## Tempat penyimpanan
+
+Tidak ada yang disimpan di peramban. Satu berkas SQLite di mesin ini memegang seluruh state:
+
+| Tabel | Isi |
+| --- | --- |
+| `titles` | satu baris per judul yang dilacak, termasuk `watched` |
+| `episode_ticks` | centang per episode, kunci `(title_key, season, episode)` |
+| `app_state` | sesi Jellyfin, bahasa, penanda luring, device id |
+
+Alasannya bukan kerapian. Judul yang dilacak tanpa berkas tidak ada di Jellyfin, jadi SQLite satu-satunya
+salinannya: harus tahan terhadap data situs yang dibersihkan, dan harus terlihat dari ponsel. Sesi ikut
+di sana supaya perangkat kedua tidak perlu memasukkan sandi lagi.
+
+Ditulis lewat `node:sqlite` bawaan Node, tanpa ORM dan tanpa alat migrasi. Katalog dikirim utuh karena
+isinya kecil dan seluruhnya milik pembaca; sisanya dikirim sebagai tambalan, supaya mengganti bahasa
+tidak menulis ulang tabel judul.
+
+Peramban hanya menyimpan satu kunci lama, `reelbase.track`, yang dibaca sekali saat katalog server masih
+kosong, lalu dihapus.
 
 ## Dua penanda
 
@@ -134,7 +155,7 @@ ENERGY 2 / RHYTHM 3 / MOTION 2. Gelap karena isinya gambar bergerak di ruang gel
 ## Yang sengaja tidak dibuat
 
 - Pemutar video sendiri. Transcoding, subtitle, dan progres tetap di Jellyfin.
-- Sinkronisasi katalog ke server. Katalog hidup di peramban; favorit tetap di Jellyfin.
+- Akun kedua. Satu katalog, satu pembaca; favorit tetap di Jellyfin.
 - Halaman Discovery. Navnya ada, isinya belum.
 - Skor atau ulasan yang tidak punya sumber.
 - Data contoh. Kalau kosong, tampil keadaan kosong yang menjelaskan cara mengisinya.

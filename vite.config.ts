@@ -11,6 +11,8 @@ const tmdb = 'https://api.themoviedb.org/3'
 const proxy = {
   '/jellyfin': { target: jellyfin, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/jellyfin/, '') },
   '/tmdb': { target: tmdb, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/tmdb/, '') },
+  // The catalogue lives in the SQLite server, so dev talks to the running one.
+  '/api': { target: 'http://127.0.0.1:5200', changeOrigin: true },
 }
 
 // Vite rejects requests whose Host header it does not know, which is every request

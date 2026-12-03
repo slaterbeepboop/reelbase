@@ -1,8 +1,15 @@
 /**
- * The reader's own catalogue. Everything the library holds is copied in here on load,
- * so one store answers "what do I track, and have I watched it" whether or not a file
- * exists in Jellyfin. Availability is read from the library, never stored.
+ * Every piece of app state lives in SQLite behind `/api/state`, not in this browser: the
+ * catalogue, the Jellyfin session, the language, and the offline opt-out.
+ *
+ * Two reasons. A tracked title with no file exists nowhere else, so it has to survive a
+ * cleared cache and reach every device. And the session must outlive the same clearing,
+ * or every device has to sign in again.
+ *
+ * The catalogue is written whole because it is small and the reader owns all of it; the
+ * rest goes as a patch, so switching language never rewrites the title table.
  */
+import type { Session } from './types'
 
 export type TrackEntry = {
   key: string
@@ -21,15 +28,70 @@ export type TrackEntry = {
   overview?: string
 }
 
+export type Chatty = {
+  lang: 'en' | 'id'
+  ignoreConfig: boolean
+  deviceId: string
+  session: Session | null
+}
+
+export type Persisted = Chatty & { catalog: TrackEntry[] }
+
 export const epKey = (season: number, episode: number) => `${season}:${episode}`
 
-const SESSION_KEY = 'reelbase.session'
-const TRACK_KEY = 'reelbase.track'
-const OPTOUT_KEY = 'reelbase.ignoreConfig'
+const clean = (entries: TrackEntry[]) =>
+  entries.filter((entry) => entry?.key && entry?.name && entry?.type)
 
-export function readTrack(): TrackEntry[] {
+const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  const res = await fetch(path, { cache: 'no-store', ...init })
+  if (!res.ok) throw new Error(`${path} ${res.status}`)
+  return (await res.json()) as T
+}
+
+/** Browser keys an earlier version wrote. Nothing reads them now, so they go. */
+const DEAD_KEYS = ['reelbase.session', 'reelbase.device', 'reelbase.lang']
+
+/** One read for the whole app. */
+export async function loadState(): Promise<Persisted> {
+  const state = await request<Persisted>('/api/state')
+  state.catalog = clean(state.catalog ?? [])
+  for (const key of DEAD_KEYS) localStorage.removeItem(key)
+  if (state.catalog.length > 0) {
+    localStorage.removeItem(LEGACY_TRACK_KEY)
+    return state
+  }
+  // A catalogue tracked before this server existed lives in this browser still.
+  const legacy = readLegacyTrack()
+  if (legacy.length > 0) {
+    state.catalog = legacy
+    await saveCatalog(legacy)
+  }
+  return state
+}
+
+export async function saveState(patch: Partial<Chatty>): Promise<void> {
+  await request<Persisted>('/api/state', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+}
+
+export async function saveCatalog(entries: TrackEntry[]): Promise<void> {
+  await request<{ ok: boolean }>('/api/catalog', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(clean(entries)),
+  })
+  localStorage.removeItem(LEGACY_TRACK_KEY)
+}
+
+/** Only read once, to carry a pre-server catalogue over. */
+const LEGACY_TRACK_KEY = 'reelbase.track'
+
+function readLegacyTrack(): TrackEntry[] {
   try {
-    const raw = localStorage.getItem(TRACK_KEY)
+    const raw = localStorage.getItem(LEGACY_TRACK_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -47,33 +109,4 @@ export function readTrack(): TrackEntry[] {
   } catch {
     return []
   }
-}
-
-export function writeTrack(entries: TrackEntry[]) {
-  localStorage.setItem(TRACK_KEY, JSON.stringify(entries))
-}
-
-export function readRawSession<T>(): T | undefined {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY)
-    return raw ? (JSON.parse(raw) as T) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-export function saveSession(value: unknown) {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(value))
-}
-
-export function clearSession() {
-  localStorage.removeItem(SESSION_KEY)
-}
-
-/** Set when the reader chose offline mode, so the install config stops signing them in. */
-export const configIgnored = () => localStorage.getItem(OPTOUT_KEY) === '1'
-
-export const setConfigIgnored = (value: boolean) => {
-  if (value) localStorage.setItem(OPTOUT_KEY, '1')
-  else localStorage.removeItem(OPTOUT_KEY)
 }

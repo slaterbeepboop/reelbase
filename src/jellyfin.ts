@@ -7,19 +7,15 @@ const FIELDS =
 
 export const normalizeBase = (raw: string) => raw.trim().replace(/\/+$/, '')
 
-const deviceId = () => {
-  const key = 'reelbase.device'
-  let id = localStorage.getItem(key)
-  if (!id) {
-    // crypto.randomUUID needs a secure context, and the app is often served over plain HTTP.
-    id =
-      typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-    localStorage.setItem(key, id)
-  }
-  return id
+/**
+ * Jellyfin tracks sessions and playback by device id, so it must stay stable across
+ * reloads. The server keeps it with the rest of the state.
+ */
+let device = ''
+export const setDeviceId = (id: string) => {
+  device = id
 }
+const deviceId = () => device || 'web-unknown'
 
 const authHeader = (token?: string) =>
   `MediaBrowser Client="${CLIENT}", Device="Web", DeviceId="${deviceId()}", Version="${VERSION}"${

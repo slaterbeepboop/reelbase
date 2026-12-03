@@ -6,19 +6,38 @@ Pelacak tontonan di atas Jellyfin: katalog film, serial, dan anime yang kamu tan
 
 Dua hal yang terpisah:
 
-- **Katalog** hidup di `localStorage` peramban. Semua judul yang ada di pustaka Jellyfin disalin masuk saat pustaka dimuat, dan judul yang kamu tandai dari pencarian masuk tanpa menunggu berkas.
+- **Katalog** hidup di SQLite di mesin ini (`~/.local/share/reelbase/reelbase.db`, atau `REELBASE_DATA`). Semua judul yang ada di pustaka Jellyfin disalin masuk saat pustaka dimuat, dan judul yang kamu tandai dari pencarian masuk tanpa menunggu berkas.
 - **Ketersediaan** dibaca dari pustaka setiap kali halaman dibuka, tidak pernah disimpan.
 
 Satu asumsi yang menopang keduanya: semua yang ada di Jellyfin sudah dilacak di Reelbase, sedangkan yang dilacak belum tentu ada di Jellyfin. Judul di Jellyfin yang tidak ada di katalog tidak pernah muncul di halaman mana pun.
 
 Kartu yang berkasnya tidak ada membawa ikon cloud coret dan tidak punya tombol putar. Centangnya tetap bekerja, disimpan di katalog. Halaman Film, TV, dan Anime membaca katalog, bukan pustaka.
 
+## Yang disimpan di SQLite
+
+Semua state aplikasi, bukan di peramban:
+
+| Tabel | Isi |
+| --- | --- |
+| `titles` | satu baris per judul: nama, jenis, tahun, poster, genre, id provider, sinopsis, `watched` |
+| `episode_ticks` | centang per episode, kunci `(title_key, season, episode)` |
+| `app_state` | satu baris: sesi Jellyfin, bahasa, penanda luring, device id |
+
+Berkasnya di `~/.local/share/reelbase/reelbase.db` (ikut `XDG_DATA_HOME`), bisa dipindah dengan `REELBASE_DATA` atau `REELBASE_DB`. Hapus berkas itu untuk memulai dari nol; pustaka Jellyfin akan mengisi ulang katalog saat halaman dibuka.
+
+Peramban tidak menyimpan apa pun. Hanya ada satu kunci `reelbase.track` yang dibaca sekali kalau katalog server masih kosong, untuk memindahkan katalog versi lama, lalu dihapus.
+
+Centang judul yang berkasnya ada ditulis ke dua tempat: tabel `titles` dan `PlayedItems` Jellyfin. Yang tanpa berkas hanya ada di tabel.
+
 ## Menjalankan
 
 ```bash
 ./scripts/install.sh          # sekali jalan: Jellyfin, akun, library, kredensial app
-npm install && npm run dev    # http://localhost:5199
+npm install
+npm start                     # build lalu sajikan di http://127.0.0.1:5200
 ```
+
+`npm start` menjalankan satu proses Node (`scripts/serve.mjs`): menyajikan `dist/`, meneruskan `/jellyfin` dan `/tmdb`, dan menyimpan seluruh state di SQLite. `npm run dev` tetap ada untuk mengembangkan UI, tapi panah `/api` diarahkan ke server di port 5200.
 
 `install.sh` menyalakan Jellyfin lewat Docker, menyelesaikan wizard, membuat akun aplikasi, menyiapkan library `Film`, `Serial`, dan `Anime`, lalu menulis `public/reelbase.config.json`. Script ini aman dijalankan berulang: yang sudah ada dilewati.
 
@@ -49,7 +68,8 @@ Browser pengguna sering ada di mesin lain, jadi `localhost:8096` di sana bukan s
 | `src/App.tsx` | Rute hash, halaman Discovery, film/tv/anime, judul, tanpa-berkas, cari, hubungkan |
 | `src/jellyfin.ts` | Panggilan API Jellyfin dan pembentukan URL gambar serta tautan putar |
 | `src/components.tsx` | Kartu, grid, penanda, centang, status kosong, deteksi anime |
-| `src/store.ts` | Katalog di peramban: centang per judul dan per episode |
+| `src/store.ts` | Klien state: katalog, sesi, bahasa, opt-out |
+| `scripts/serve.mjs` | Satu-satunya server: statis, proxy, SQLite |
 | `scripts/install.sh` | Setup sekali jalan |
 | `docker-compose.yml` | Jellyfin beserta mount media |
 

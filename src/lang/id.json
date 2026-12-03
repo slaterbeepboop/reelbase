@@ -88,7 +88,7 @@
   "detail.episodeWatched": "Tandai {code} {name} {state}",
   "detail.episodeWatchedOn": "sudah ditonton",
   "detail.episodeWatchedOff": "belum ditonton",
-  "detail.missingHint": "Berkasnya belum ada di Jellyfin, jadi judul ini tidak bisa diputar. Centangnya tetap jalan: disimpan di peramban ini.",
+  "detail.missingHint": "Berkasnya belum ada di Jellyfin, jadi judul ini tidak bisa diputar. Centangnya tetap jalan: disimpan di Reelbase kamu, bukan di Jellyfin.",
   "trailer.title": "Trailer",
   "trailer.play": "Putar trailer",
   "trailer.frame": "Trailer {name}",

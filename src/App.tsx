@@ -6,11 +6,12 @@ import {
   fetchLibrary,
   login,
   playUrl,
+  setDeviceId,
   setFavorite,
   setPlayed,
 } from './jellyfin'
 import { fetchTrailer, searchCatalog } from './catalog'
-import { applyDocumentLang, episodeCount as episodeCountText, getLang, setLang, t, useLang, type Lang } from './lang'
+import { episodeCount as episodeCountText, getLang, seedLang, setLang, t, useLang, type Lang } from './lang'
 import { fetchSeasonCount, fetchSeasonMeta, fetchTitleMeta, type EpisodeMeta, type TitleMeta } from './meta'
 import { IconAvailable, IconMissing, IconPlay, IconTracked, IconUntracked } from './icons'
 import {
@@ -30,17 +31,7 @@ import {
   trackToCard,
   type CardData,
 } from './components'
-import {
-  clearSession,
-  configIgnored,
-  readRawSession,
-  readTrack,
-  saveSession,
-  setConfigIgnored,
-  writeTrack,
-  epKey,
-  type TrackEntry,
-} from './store'
+import { epKey, loadState, saveCatalog, saveState, type TrackEntry } from './store'
 import { loadServerConfig } from './config'
 import { normalizeName } from './identity'
 
@@ -164,60 +155,71 @@ const go = (hash: string) => {
 /** "Open search" buttons land on the header field itself, not on another page. */
 const focusSearch = () => document.getElementById('search')?.focus()
 
-const initialSession = (): Session => {
-  const saved = readRawSession<Session>()
-  if (saved?.kind === 'jellyfin' && saved.token) {
-    return { ...saved, publicUrl: saved.publicUrl || saved.base }
-  }
-  return { kind: 'offline' }
-}
-
 export default function App() {
-  const [session, setSession] = useState<Session>(initialSession)
+  const [session, setSession] = useState<Session>({ kind: 'offline' })
+  const [ignoreConfig, setIgnoreConfig] = useState(false)
   const [items, setItems] = useState<Item[]>([])
   const [load, setLoad] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState('')
   const [configError, setConfigError] = useState('')
-  const [configPublicUrl, setConfigPublicUrl] = useState(
-    session.kind === 'jellyfin' ? session.publicUrl : '',
-  )
-  const [booting, setBooting] = useState(session.kind !== 'jellyfin')
+  const [configPublicUrl, setConfigPublicUrl] = useState('')
+  const [booting, setBooting] = useState(true)
   const [route, setRoute] = useState<Route>(parseHash)
-  const [track, setTrack] = useState<TrackEntry[]>(readTrack)
+  const [track, setTrack] = useState<TrackEntry[]>([])
+  const [catalogReady, setCatalogReady] = useState(false)
+  const savedCatalog = useRef('')
   const lang = useLang()
 
+  /**
+   * One request brings the whole app back: session, language, opt-out, catalogue, and the
+   * device id Jellyfin knows this install by. Nothing is read from this browser.
+   */
   useEffect(() => {
-    applyDocumentLang()
-  }, [])
-
-  useEffect(() => {
-    const onHash = () => {
-      setRoute(parseHash())
-      window.scrollTo({ top: 0 })
+    let cancelled = false
+    void loadState()
+      .then((state) => {
+        if (cancelled) return
+        seedLang(state.lang)
+        setDeviceId(state.deviceId)
+        setIgnoreConfig(state.ignoreConfig)
+        setTrack(state.catalog)
+        savedCatalog.current = JSON.stringify(state.catalog)
+        setCatalogReady(true)
+        if (state.session?.kind === 'jellyfin' && state.session.token) {
+          const saved = state.session
+          setSession({ ...saved, publicUrl: saved.publicUrl || saved.base })
+          setConfigPublicUrl(saved.publicUrl || saved.base)
+        }
+      })
+      .catch(() => {
+        // A dead state endpoint must not take the library down with it.
+        if (!cancelled) {
+          setCatalogReady(true)
+          setBooting(false)
+        }
+      })
+    return () => {
+      cancelled = true
     }
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  // A session saved before the key existed still needs it, so the title pages can reach
-  // TMDb. Nothing else about the stored session is touched.
+  // A saved session may predate the TMDb key, so the title pages can still reach trailers.
   useEffect(() => {
-    if (session.kind !== 'jellyfin' || session.tmdbApiKey || configIgnored()) return
+    if (session.kind !== 'jellyfin' || session.tmdbApiKey || ignoreConfig) return
     let cancelled = false
     void loadServerConfig().then((config) => {
       if (cancelled || !config?.tmdbApiKey) return
-      setSession((prev) =>
-        prev.kind === 'jellyfin' ? { ...prev, tmdbApiKey: config.tmdbApiKey } : prev,
-      )
+      setSession((prev) => (prev.kind === 'jellyfin' ? { ...prev, tmdbApiKey: config.tmdbApiKey } : prev))
     })
     return () => {
       cancelled = true
     }
-  }, [session])
+  }, [session, ignoreConfig])
 
   // The install script leaves credentials behind so nobody has to type a password here.
   useEffect(() => {
-    if (session.kind === 'jellyfin' || configIgnored()) {
+    if (!catalogReady) return
+    if (session.kind === 'jellyfin' || ignoreConfig) {
       setBooting(false)
       return
     }
@@ -237,8 +239,7 @@ export default function App() {
           config.tmdbApiKey,
         )
         if (cancelled) return
-        setConfigIgnored(false)
-        saveSession(next)
+        setIgnoreConfig(false)
         setSession(next)
       } catch (err) {
         if (cancelled) return
@@ -252,7 +253,53 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [session])
+  }, [session, ignoreConfig, catalogReady])
+
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseHash())
+      window.scrollTo({ top: 0 })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  /** Each of these is written back only when it actually changed. */
+  /**
+   * The catalogue is the only thing the reader cannot rebuild from Jellyfin, so every
+   * change to it goes back to SQLite. The ref skips the write that a plain visit would
+   * otherwise make.
+   */
+  useEffect(() => {
+    if (!catalogReady) return
+    const payload = JSON.stringify(track)
+    if (payload === savedCatalog.current) return
+    savedCatalog.current = payload
+    void saveCatalog(track).catch(() => undefined)
+  }, [track, catalogReady])
+
+  const savedSession = useRef('')
+  useEffect(() => {
+    if (!catalogReady) return
+    const payload = JSON.stringify(session)
+    if (payload === savedSession.current) return
+    savedSession.current = payload
+    void saveState({ session: session.kind === 'jellyfin' ? session : null }).catch(() => undefined)
+  }, [session, catalogReady])
+
+  const savedLang = useRef<Lang>(lang)
+  useEffect(() => {
+    if (!catalogReady || lang === savedLang.current) return
+    savedLang.current = lang
+    void saveState({ lang }).catch(() => undefined)
+  }, [lang, catalogReady])
+
+  const savedIgnore = useRef(false)
+  useEffect(() => {
+    if (!catalogReady || ignoreConfig === savedIgnore.current) return
+    savedIgnore.current = ignoreConfig
+    void saveState({ ignoreConfig }).catch(() => undefined)
+  }, [ignoreConfig, catalogReady])
 
   useEffect(() => {
     let cancelled = false
@@ -285,7 +332,7 @@ export default function App() {
    * a file exists or because the reader marked it by hand.
    */
   useEffect(() => {
-    if (load !== 'ready' || items.length === 0) return
+    if (!catalogReady || load !== 'ready' || items.length === 0) return
     setTrack((prev) => {
       const keys = new Set(prev.map((entry) => entry.key))
       const loose = new Set(prev.map((entry) => `${normalizeName(entry.name)}|${entry.year ?? ''}`))
@@ -296,18 +343,12 @@ export default function App() {
         added.push(entryFromCard(card, item.UserData?.Played === true))
       }
       if (added.length === 0) return prev
-      const next = [...prev, ...added]
-      writeTrack(next)
-      return next
+      return [...prev, ...added]
     })
-  }, [items, load])
+  }, [items, load, catalogReady])
 
   const persistTrack = useCallback((build: (prev: TrackEntry[]) => TrackEntry[]) => {
-    setTrack((prev) => {
-      const next = build(prev)
-      writeTrack(next)
-      return next
-    })
+    setTrack(build)
   }, [])
 
   /** Exact key first, then name and year: an entry saved before keys were unified still resolves. */
@@ -402,7 +443,6 @@ export default function App() {
       <Header
         session={session}
         active={activeNav}
-        lang={lang}
         initialQuery={route.view === 'search' ? route.q : ''}
         onSubmitSearch={(q) => go(q ? `#/cari?q=${encodeURIComponent(q)}` : '#/')}
       />
@@ -491,15 +531,13 @@ export default function App() {
             session={session}
             configuredPublicUrl={configPublicUrl}
             onDone={(next) => {
-              setConfigIgnored(false)
-              saveSession(next)
+              setIgnoreConfig(false)
               if (next.kind === 'jellyfin') setConfigPublicUrl(next.publicUrl)
               setSession(next)
               go('#/')
             }}
             onOffline={() => {
-              clearSession()
-              setConfigIgnored(true)
+              setIgnoreConfig(true)
               setSession({ kind: 'offline' })
               go('#/')
             }}
@@ -513,16 +551,15 @@ export default function App() {
 function Header({
   session,
   active,
-  lang,
   initialQuery,
   onSubmitSearch,
 }: {
   session: Session
   active: string
-  lang: Lang
   initialQuery: string
   onSubmitSearch: (q: string) => void
 }) {
+  const lang = useLang()
   const [stuck, setStuck] = useState(false)
   const [query, setQuery] = useState(initialQuery)
 

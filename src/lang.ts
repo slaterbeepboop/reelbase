@@ -3,6 +3,9 @@
  * must exist there, and a missing Indonesian key falls through to it, so a partly
  * translated dictionary shows English rather than a raw key.
  *
+ * The choice is stored on the server with the rest of the app state, so switching on a
+ * phone switches here too. This module only holds the value for the current page.
+ *
  * `t` reads module state, so anything that renders text must re-render when the
  * language changes. One subscription at the App root is enough because nothing in
  * this tree is memoized.
@@ -13,31 +16,22 @@ import id from './lang/id.json'
 
 export type Lang = 'en' | 'id'
 
-const STORAGE_KEY = 'reelbase.lang'
-
 const DICTS: Record<Lang, Record<string, string>> = { en, id }
 
-const read = (): Lang => {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === 'id' ? 'id' : 'en'
-  } catch {
-    return 'en'
-  }
-}
-
-let current: Lang = read()
+let current: Lang = 'en'
 const listeners = new Set<() => void>()
 
 export const getLang = (): Lang => current
 
+/** First value from the server. Does not notify: nothing is mounted yet. */
+export function seedLang(next: Lang) {
+  current = next
+  document.documentElement.lang = next
+}
+
 export function setLang(next: Lang) {
   if (next === current) return
   current = next
-  try {
-    localStorage.setItem(STORAGE_KEY, next)
-  } catch {
-    // A browser that refuses storage still gets the switch for this page.
-  }
   document.documentElement.lang = next
   for (const fn of listeners) fn()
 }
@@ -65,8 +59,3 @@ export function t(key: string, params?: Record<string, string | number>): string
 export const titleCount = (n: number) => t(n === 1 ? 'common.titleOne' : 'common.titles', { n })
 
 export const episodeCount = (n: number) => t(n === 1 ? 'common.episodeOne' : 'common.episodes', { n })
-
-/** Set <html lang> from the stored choice, before React paints. */
-export function applyDocumentLang() {
-  document.documentElement.lang = current
-}
