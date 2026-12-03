@@ -451,11 +451,23 @@ export function StatusCycle({
   )
 }
 
-export function EmptyState({ title, body, action }: { title: string; body: string; action?: React.ReactNode }) {
+export function EmptyState({
+  title,
+  body,
+  extra,
+  action,
+}: {
+  title: string
+  body: string
+  /** Sits between the text and the action, for anything the body has to point at. */
+  extra?: React.ReactNode
+  action?: React.ReactNode
+}) {
   return (
     <div className="state" role="status">
       <h2>{title}</h2>
       <p>{body}</p>
+      {extra}
       {action}
     </div>
   )

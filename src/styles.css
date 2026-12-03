@@ -1294,6 +1294,20 @@ button:disabled,
   line-height: 1.55;
 }
 
+/* The three marks an empty List tells you to look for on a card. */
+.list-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.list-legend .chip-connect {
+  color: var(--muted);
+}
+
 .skeleton {
   background: linear-gradient(90deg, var(--ink-2), #22222b, var(--ink-2));
   background-size: 200% 100%;

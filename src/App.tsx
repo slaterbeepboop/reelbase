@@ -1064,10 +1064,28 @@ function TrackList({
         <EmptyState
           title={t('list.empty.title')}
           body={t('list.empty.body')}
+          extra={
+            <ul className="list-legend" aria-label={t('list.legend')}>
+              {(['later', 'watching', 'done'] as TrackStatus[]).map((status) => {
+                const Icon = STATUS_ICON[status]
+                return (
+                  <li key={status}>
+                    <span className="chip-connect" data-state={status}>
+                      <Icon />
+                      {statusLabel(status)}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          }
           action={
-            <button type="button" className="btn btn-primary" onClick={focusSearch}>
-              {t('browse.openSearch')}
-            </button>
+            <>
+              <p className="hint">{t('list.empty.tail')}</p>
+              <button type="button" className="btn btn-primary" onClick={focusSearch}>
+                {t('browse.openSearch')}
+              </button>
+            </>
           }
         />
       </>
