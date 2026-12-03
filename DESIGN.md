@@ -44,6 +44,7 @@ Tidak ada yang disimpan di peramban. Satu berkas SQLite di mesin ini memegang se
 | `titles` | satu baris per judul yang dilacak, termasuk `watched` |
 | `episode_ticks` | centang per episode, kunci `(title_key, season, episode)` |
 | `app_state` | sesi Jellyfin, bahasa, penanda luring, device id |
+| `removed_titles` | judul yang dilepas tangan, supaya tidak dipasang ulang oleh pemuatan pustaka |
 
 Alasannya bukan kerapian. Judul yang dilacak tanpa berkas tidak ada di Jellyfin, jadi SQLite satu-satunya
 salinannya: harus tahan terhadap data situs yang dibersihkan, dan harus terlihat dari ponsel. Sesi ikut
@@ -73,7 +74,7 @@ dan hanya berisi nomor, judul, dan sinopsis. Yang bisa dikerjakan di sana hanya 
 
 | Isi | Sumber | Kenapa |
 | --- | --- | --- |
-| Pustaka lokal, progres, favorit, episode | Jellyfin | Satu-satunya sumber kebenaran soal berkas |
+| Pustaka lokal, progres, episode | Jellyfin | Satu-satunya sumber kebenaran soal berkas |
 | Katalog film dan serial, sinopsis, poster | TMDb lewat `Items/RemoteSearch` milik Jellyfin | Server sudah punya kuncinya, tidak perlu kunci sendiri |
 | Katalog anime, cast, genre | AniDB lewat plugin | Metadata anime jauh lebih akurat daripada TMDb |
 | Daftar episode judul tanpa berkas | TMDb | Server tidak punya baris untuk judul yang belum dipindai |
@@ -116,15 +117,21 @@ jujur, bukan tombol yang tidak melakukan apa-apa.
 Semua / Tersedia / Belum ada dihitung dari pustaka, jadi angkanya berubah begitu berkas ditambahkan
 atau dihapus.
 
-**Cari** (`#/cari?q=...`). Kolom di header, hasil di halaman sendiri. Sumbernya `Items/RemoteSearch`
-milik Jellyfin, jadi TMDb dan AniDB. Setiap hasil membawa penanda ketersediaan dan penanda katalog;
-menekan penanda katalog menambahkan judul ke Reelbase.
+**Cari** (`#/<jenis>/cari?q=...`). Kolom di header, hasil di halaman sendiri, dan pencariannya
+terkurung di jenis tempat ia dimulai: dari Anime hanya anime yang kembali, dan nav tetap menyala di
+Anime selama hasilnya tampil. Dari Discovery, `#/cari?q=...` mencari film dan serial sekaligus.
+
+Sumbernya `Items/RemoteSearch` milik Jellyfin, jadi TMDb dan AniDB. Setiap hasil membawa penanda
+ketersediaan dan penanda katalog. Menekan penanda katalog menambahkan judul ke Reelbase; penanda itu
+hanya menambah, karena melepas dilakukan di halaman detail.
 
 **Detail berberkas** (`#/judul/<id>`). Backdrop, poster, sinopsis, trailer, pemain, tab musim, daftar
-episode, tombol putar, dan centang.
+episode, tombol putar, tombol penanda, dan centang. Tombol penanda di sini dua arah: melepas judul
+dari katalog, dan melepasnya meninggalkan tombstone supaya pemuatan pustaka berikutnya tidak
+memasangnya kembali.
 
 **Detail tanpa berkas** (`#/katalog/<kunci>?n=<nama>`). Judul yang dilacak tapi tidak ada di server.
-Episodenya dari TMDb, tanpa thumbnail, tanpa tombol putar, hanya centang.
+Episodenya dari TMDb, tanpa thumbnail, tanpa tombol putar, hanya centang dan tombol lepas.
 
 ## Kartu dan hover
 
@@ -138,8 +145,9 @@ panel karena poster sering tidak terbaca di ukuran kartu. Grid diberi padding su
 bayangannya tidak terpotong.
 
 Penanda ada di sudut kiri atas, bukan di panel: putar atau cloud coret, lalu centang. Penanda
-katalog hanya muncul di kartu yang belum punya berkas, karena judul yang sudah ada di pustaka selalu
-dilacak.
+katalog hanya muncul di kartu hasil pencarian, tempat menambah masuk akal, dan hanya sebagai tombol
+saat judulnya belum dilacak. Judul yang sudah dilacak menampilkan penanda penuh tanpa aksi; melepas
+dilakukan di halaman detail.
 
 Kartu potret menyembunyikan baris meta di panel hover: di lebar 122 sampai 172px, judul dua baris
 sudah memenuhi setengah gambar.
@@ -187,7 +195,8 @@ menambahkannya tanpa perubahan di sini.
 ## Yang sengaja tidak dibuat
 
 - Pemutar video sendiri. Transcoding, subtitle, dan progres tetap di Jellyfin.
-- Akun kedua. Satu katalog, satu pembaca; favorit tetap di Jellyfin.
+- Akun kedua. Satu katalog, satu pembaca.
+- Favorit Jellyfin. Dulu ada tombolnya di halaman detail, sekarang diganti penanda katalog; `PlayedItems` tetap ditulis untuk centang judul yang berkasnya ada.
 - Autentikasi di aplikasi. Lihat bagian "Tanpa akun": batasnya ada di port dan tailnet, bukan di sini.
 - Halaman Discovery. Navnya ada, isinya belum.
 - Skor atau ulasan yang tidak punya sumber.

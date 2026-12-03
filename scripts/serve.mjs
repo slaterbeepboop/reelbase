@@ -54,6 +54,9 @@ db.exec(`
     ignore_config INTEGER NOT NULL DEFAULT 0,
     device_id TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS removed_titles (
+    key TEXT PRIMARY KEY
+  );
   CREATE TABLE IF NOT EXISTS episode_ticks (
     title_key TEXT NOT NULL REFERENCES titles(key) ON DELETE CASCADE,
     season INTEGER NOT NULL,
@@ -81,6 +84,9 @@ function readState() {
     lang: row.lang,
     ignoreConfig: Boolean(row.ignore_config),
     deviceId: row.device_id,
+    // Titles the reader removed by hand. The library is the default, so removing a title
+    // that is on disk needs a tombstone or the next library load would bring it back.
+    removed: db.prepare('SELECT key FROM removed_titles').all().map((entry) => entry.key),
     catalog: readCatalog(),
   }
 }
@@ -256,6 +262,20 @@ const server = createServer(async (req, res) => {
       if (req.method === 'PUT') {
         writeState(JSON.parse((await readBody(req)).toString('utf8') || '{}'))
         return json(res, 200, readState())
+      }
+      return json(res, 405, { error: 'method not allowed' })
+    }
+
+    if (req.url.startsWith('/api/removed')) {
+      if (req.method === 'PUT') {
+        const keys = JSON.parse((await readBody(req)).toString('utf8') || '[]')
+        if (!Array.isArray(keys)) return json(res, 400, { error: 'array expected' })
+        db.exec('BEGIN')
+        db.exec('DELETE FROM removed_titles')
+        const insert = db.prepare('INSERT OR IGNORE INTO removed_titles (key) VALUES (?)')
+        for (const key of keys) if (typeof key === 'string' && key) insert.run(key)
+        db.exec('COMMIT')
+        return json(res, 200, { ok: true, count: keys.length })
       }
       return json(res, 405, { error: 'method not allowed' })
     }

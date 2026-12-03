@@ -35,7 +35,11 @@ export type Chatty = {
   session: Session | null
 }
 
-export type Persisted = Chatty & { catalog: TrackEntry[] }
+export type Persisted = Chatty & {
+  catalog: TrackEntry[]
+  /** Titles removed by hand, so a library load does not silently add them back. */
+  removed: string[]
+}
 
 export const epKey = (season: number, episode: number) => `${season}:${episode}`
 
@@ -55,6 +59,7 @@ const DEAD_KEYS = ['reelbase.session', 'reelbase.device', 'reelbase.lang']
 export async function loadState(): Promise<Persisted> {
   const state = await request<Persisted>('/api/state')
   state.catalog = clean(state.catalog ?? [])
+  state.removed = state.removed ?? []
   for (const key of DEAD_KEYS) localStorage.removeItem(key)
   if (state.catalog.length > 0) {
     localStorage.removeItem(LEGACY_TRACK_KEY)
@@ -74,6 +79,14 @@ export async function saveState(patch: Partial<Chatty>): Promise<void> {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch),
+  })
+}
+
+export async function saveRemoved(keys: string[]): Promise<void> {
+  await request<{ ok: boolean }>('/api/removed', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(keys),
   })
 }
 

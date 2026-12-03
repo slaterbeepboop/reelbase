@@ -128,17 +128,6 @@ export async function fetchEpisodes(
   return data.Items ?? []
 }
 
-export async function setFavorite(
-  s: Extract<Session, { kind: 'jellyfin' }>,
-  itemId: string,
-  on: boolean,
-): Promise<void> {
-  await request(s.base, `/Users/${s.userId}/FavoriteItems/${itemId}`, {
-    method: on ? 'POST' : 'DELETE',
-    token: s.token,
-  })
-}
-
 export async function setPlayed(
   s: Extract<Session, { kind: 'jellyfin' }>,
   itemId: string,

@@ -7,7 +7,6 @@ import {
   login,
   playUrl,
   setDeviceId,
-  setFavorite,
   setPlayed,
 } from './jellyfin'
 import { fetchTrailer, searchCatalog } from './catalog'
@@ -31,7 +30,7 @@ import {
   trackToCard,
   type CardData,
 } from './components'
-import { epKey, loadState, saveCatalog, saveState, type TrackEntry } from './store'
+import { epKey, loadState, saveCatalog, saveRemoved, saveState, type TrackEntry } from './store'
 import { loadServerConfig } from './config'
 import { normalizeName } from './identity'
 
@@ -39,7 +38,7 @@ type Kind = 'film' | 'tv' | 'anime'
 
 type Route =
   | { view: 'discovery' }
-  | { view: 'search'; q: string }
+  | { view: 'search'; kind: Kind | null; q: string }
   | { view: 'kind'; kind: Kind }
   | { view: 'title'; id: string }
   | { view: 'catalog'; key: string; name: string }
@@ -136,15 +135,20 @@ const parseHash = (): Route => {
   const raw = location.hash.replace(/^#\/?/, '')
   const [path, qs] = raw.split('?')
   const params = new URLSearchParams(qs ?? '')
-  if (path === 'film' || path === 'tv' || path === 'anime') return { view: 'kind', kind: path }
-  if (path === 'cari') return { view: 'search', q: params.get('q') ?? '' }
+  // A search lives inside its section: #/anime/cari only ever answers with anime.
+  const [head, tail] = path.split('/')
+  if (head === 'film' || head === 'tv' || head === 'anime') {
+    if (tail === 'cari') return { view: 'search', kind: head, q: params.get('q') ?? '' }
+    return { view: 'kind', kind: head }
+  }
+  if (path === 'cari') return { view: 'search', kind: null, q: params.get('q') ?? '' }
   if (path.startsWith('judul/')) return { view: 'title', id: decodeURIComponent(path.slice(6)) }
   if (path.startsWith('katalog/'))
     return { view: 'catalog', key: decodeURIComponent(path.slice(8)), name: params.get('n') ?? '' }
   if (path === 'hubungkan') return { view: 'connect' }
   // A search link written before the Discovery page existed still lands on its results.
   return path === '' && params.get('q')
-    ? { view: 'search', q: params.get('q') ?? '' }
+    ? { view: 'search', kind: null, q: params.get('q') ?? '' }
     : { view: 'discovery' }
 }
 
@@ -167,7 +171,9 @@ export default function App() {
   const [route, setRoute] = useState<Route>(parseHash)
   const [track, setTrack] = useState<TrackEntry[]>([])
   const [catalogReady, setCatalogReady] = useState(false)
+  const [removed, setRemoved] = useState<string[]>([])
   const savedCatalog = useRef('')
+  const savedRemoved = useRef('')
   const lang = useLang()
 
   /**
@@ -184,6 +190,8 @@ export default function App() {
         setIgnoreConfig(state.ignoreConfig)
         setTrack(state.catalog)
         savedCatalog.current = JSON.stringify(state.catalog)
+        setRemoved(state.removed)
+        savedRemoved.current = JSON.stringify(state.removed)
         setCatalogReady(true)
         if (state.session?.kind === 'jellyfin' && state.session.token) {
           const saved = state.session
@@ -278,6 +286,14 @@ export default function App() {
     void saveCatalog(track).catch(() => undefined)
   }, [track, catalogReady])
 
+  useEffect(() => {
+    if (!catalogReady) return
+    const payload = JSON.stringify(removed)
+    if (payload === savedRemoved.current) return
+    savedRemoved.current = payload
+    void saveRemoved(removed).catch(() => undefined)
+  }, [removed, catalogReady])
+
   const savedSession = useRef('')
   useEffect(() => {
     if (!catalogReady) return
@@ -340,12 +356,13 @@ export default function App() {
       for (const item of items) {
         const card = itemToCard(item)
         if (keys.has(card.key) || loose.has(`${normalizeName(card.name)}|${card.year ?? ''}`)) continue
+        if (removed.includes(card.key)) continue
         added.push(entryFromCard(card, item.UserData?.Played === true))
       }
       if (added.length === 0) return prev
       return [...prev, ...added]
     })
-  }, [items, load, catalogReady])
+  }, [items, load, catalogReady, removed])
 
   const persistTrack = useCallback((build: (prev: TrackEntry[]) => TrackEntry[]) => {
     setTrack(build)
@@ -389,8 +406,10 @@ export default function App() {
       const existing = entryForCard(card)
       if (existing) {
         persistTrack((prev) => prev.filter((entry) => entry !== existing))
+        setRemoved((prev) => (prev.includes(existing.key) ? prev : [...prev, existing.key]))
         return
       }
+      setRemoved((prev) => prev.filter((key) => key !== card.key))
       persistTrack((prev) => [entryFromCard(card), ...prev])
     },
     [entryForCard, persistTrack],
@@ -436,7 +455,26 @@ export default function App() {
   const byId = useMemo(() => new Map(items.map((item) => [item.Id, item])), [items])
   const busy = booting || load === 'loading'
 
-  const activeNav = route.view === 'kind' ? route.kind : 'discovery'
+  /** The section a detail page belongs to, so the nav stays honest there too. */
+  const kindOfItem = (item?: Item) =>
+    item ? (isAnime(item) ? 'anime' : item.Type === 'Movie' ? 'film' : 'tv') : undefined
+  const detailKind =
+    route.view === 'title'
+      ? kindOfItem(byId.get(route.id))
+      : route.view === 'catalog'
+        ? (() => {
+            const found = entryOf(route.key, route.name)
+            return found ? (found.anime ? 'anime' : found.type === 'Movie' ? 'film' : 'tv') : undefined
+          })()
+        : undefined
+  const activeNav =
+    route.view === 'kind'
+      ? route.kind
+      : route.view === 'search'
+        ? (route.kind ?? 'discovery')
+        : (detailKind ?? 'discovery')
+  /** The section the header search belongs to, if any. */
+  const scope = route.view === 'kind' ? route.kind : route.view === 'search' ? route.kind : null
 
   return (
     <>
@@ -444,7 +482,10 @@ export default function App() {
         session={session}
         active={activeNav}
         initialQuery={route.view === 'search' ? route.q : ''}
-        onSubmitSearch={(q) => go(q ? `#/cari?q=${encodeURIComponent(q)}` : '#/')}
+        onSubmitSearch={(q) => {
+          const home = scope ? `#/${scope}` : '#/'
+          go(q ? `${home}/cari?q=${encodeURIComponent(q)}`.replace('//', '/') : home)
+        }}
       />
 
       <main className="page" id="main">
@@ -484,6 +525,7 @@ export default function App() {
           <SearchResults
             session={session}
             library={items}
+            kind={route.kind}
             query={route.q}
             entryOf={entryOf}
             onTrack={toggleTrack}
@@ -510,10 +552,7 @@ export default function App() {
             entryOf={entryOf}
             onWatched={setWatched}
             onEpisodeWatched={setEpisodeWatched}
-            onFavorite={async (item, on) => {
-              if (session.kind !== 'jellyfin') return
-              await setFavorite(session, item.Id, on)
-            }}
+            onTrack={toggleTrack}
           />
         )}
 
@@ -522,6 +561,7 @@ export default function App() {
             entry={entryOf(route.key, route.name)}
             session={session}
             onWatched={setWatched}
+            onTrack={toggleTrack}
             onEpisodeWatched={setEpisodeWatched}
           />
         )}
@@ -648,6 +688,7 @@ function Discovery() {
 function SearchResults({
   session,
   library,
+  kind,
   query,
   entryOf,
   onTrack,
@@ -655,6 +696,8 @@ function SearchResults({
 }: {
   session: Session
   library: Item[]
+  /** Section to search inside. Null searches films and series together. */
+  kind: Kind | null
   query: string
   entryOf: (key: string, name?: string, year?: number) => TrackEntry | undefined
   onTrack: (card: CardData) => void
@@ -722,7 +765,15 @@ function SearchResults({
     )
   }
 
-  const cards = entries.map(entryToCard)
+  const ofKind = (card: CardData) =>
+    kind === null
+      ? true
+      : kind === 'anime'
+        ? Boolean(card.anime)
+        : kind === 'film'
+          ? card.type === 'Movie' && !card.anime
+          : card.type === 'Series' && !card.anime
+  const cards = entries.map(entryToCard).filter(ofKind)
   const available = cards.filter((card) => card.availability === 'available')
   const missing = cards.filter((card) => card.availability === 'missing')
   const counts = { all: cards.length, available: available.length, missing: missing.length }
@@ -731,7 +782,7 @@ function SearchResults({
   return (
     <>
       <div className="page-head">
-        <h1>{t('search.title')}</h1>
+        <h1>{kind ? t('search.titleIn', { label: t(`nav.${kind}`) }) : t('search.title')}</h1>
       </div>
 
       <div className="filters" role="group" aria-label={t('search.filterAria')}>
@@ -925,14 +976,14 @@ function TitlePage({
   session,
   entryOf,
   onWatched,
-  onFavorite,
+  onTrack,
   onEpisodeWatched,
 }: {
   item?: Item
   session: Session
   entryOf: (key: string, name?: string, year?: number) => TrackEntry | undefined
   onWatched: (card: CardData, next: boolean) => void
-  onFavorite: (item: Item, on: boolean) => Promise<void>
+  onTrack: (card: CardData) => void
   onEpisodeWatched: (card: CardData, season: number, episode: number, next: boolean, episodeId?: string) => void
 }) {
   const [episodes, setEpisodes] = useState<Item[]>([])
@@ -1050,17 +1101,15 @@ function TitlePage({
             <button
               type="button"
               className="btn"
-              aria-pressed={Boolean(item.UserData?.IsFavorite)}
-              onClick={() => void onFavorite(item, !item.UserData?.IsFavorite)}
+              aria-pressed={Boolean(entry)}
+              onClick={() => onTrack(card)}
               aria-label={
-                item.UserData?.IsFavorite
-                  ? t('detail.favoriteRemove', { name: item.Name })
-                  : t('detail.favoriteAdd', { name: item.Name })
+                entry ? t('card.remove', { name: item.Name }) : t('card.add', { name: item.Name })
               }
-              title={t('detail.favoriteHint')}
+              title={entry ? t('detail.bookmarkHintOn') : t('detail.bookmarkHintOff')}
             >
-              {item.UserData?.IsFavorite ? <IconTracked /> : <IconUntracked />}
-              {t('detail.favorite')}
+              {entry ? <IconTracked /> : <IconUntracked />}
+              {entry ? t('detail.bookmarked') : t('detail.bookmark')}
             </button>
           </div>
           <div className="status-field">
@@ -1249,11 +1298,13 @@ function TrackedTitle({
   entry,
   session,
   onWatched,
+  onTrack,
   onEpisodeWatched,
 }: {
   entry?: TrackEntry
   session: Session
   onWatched: (card: CardData, next: boolean) => void
+  onTrack: (card: CardData) => void
   onEpisodeWatched: (card: CardData, season: number, episode: number, next: boolean) => void
 }) {
   const [season, setSeason] = useState(1)
@@ -1315,6 +1366,20 @@ function TrackedTitle({
             >
               {t('detail.backToLibrary')}
             </a>
+            <button
+              type="button"
+              className="btn"
+              aria-pressed="true"
+              onClick={() => {
+                onTrack(card)
+                go(entry.anime ? '#/anime' : entry.type === 'Movie' ? '#/film' : '#/tv')
+              }}
+              aria-label={t('card.remove', { name: entry.name })}
+              title={t('detail.bookmarkHintOn')}
+            >
+              <IconTracked />
+              {t('detail.bookmarked')}
+            </button>
           </div>
           <div className="status-field">
             <WatchedTick watched={Boolean(entry.watched)} name={entry.name} onChange={(next) => onWatched(card, next)} />

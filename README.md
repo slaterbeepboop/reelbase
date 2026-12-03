@@ -13,6 +13,14 @@ Satu asumsi yang menopang keduanya: semua yang ada di Jellyfin sudah dilacak di 
 
 Kartu yang berkasnya tidak ada membawa ikon cloud coret dan tidak punya tombol putar. Centangnya tetap bekerja, disimpan di katalog. Halaman Film, TV, dan Anime membaca katalog, bukan pustaka.
 
+## Cari dan penanda
+
+Pencarian terkurung di halaman tempat ia dimulai. Dari Anime, `#/anime/cari?q=...` hanya mengembalikan anime dan nav tetap menyala di Anime. Dari Film dan TV sama. Dari Discovery, tanpa seksi, pencarian mencakup film dan serial sekaligus.
+
+Penanda katalog (ikon bookmark) hanya menambah, dan hanya muncul di kartu hasil pencarian. Melepas judul dilakukan di halaman detailnya, satu arah di sana. Melepas judul yang berkasnya ada meninggalkan baris di `removed_titles`, jadi pemuatan pustaka berikutnya tidak memasangnya kembali. Memasangnya lagi menghapus baris itu.
+
+Tidak ada favorit. Tombol favorit Jellyfin yang dulu ada di halaman detail sudah diganti penanda ini. `PlayedItems` Jellyfin tetap ditulis untuk centang judul yang berkasnya ada.
+
 ## Yang disimpan di SQLite
 
 Semua state aplikasi, bukan di peramban:
@@ -22,6 +30,7 @@ Semua state aplikasi, bukan di peramban:
 | `titles` | satu baris per judul: nama, jenis, tahun, poster, genre, id provider, sinopsis, `watched` |
 | `episode_ticks` | centang per episode, kunci `(title_key, season, episode)` |
 | `app_state` | satu baris: sesi Jellyfin, bahasa, penanda luring, device id |
+| `removed_titles` | judul yang dilepas tangan, supaya tidak dipasang ulang oleh pemuatan pustaka |
 
 Berkasnya di `~/.local/share/reelbase/reelbase.db` (ikut `XDG_DATA_HOME`), bisa dipindah dengan `REELBASE_DATA` atau `REELBASE_DB`. Hapus berkas itu untuk memulai dari nol; pustaka Jellyfin akan mengisi ulang katalog saat halaman dibuka.
 
@@ -91,7 +100,7 @@ Browser pengguna sering ada di mesin lain, jadi `localhost:8096` di sana bukan s
 
 | Berkas | Isi |
 | --- | --- |
-| `src/App.tsx` | Rute hash, halaman Discovery, film/tv/anime, judul, tanpa-berkas, cari, hubungkan |
+| `src/App.tsx` | Rute hash, halaman Discovery, film/tv/anime, cari per seksi, judul, tanpa-berkas, hubungkan |
 | `src/jellyfin.ts` | Panggilan API Jellyfin dan pembentukan URL gambar serta tautan putar |
 | `src/components.tsx` | Kartu, grid, penanda, centang, status kosong, deteksi anime |
 | `src/store.ts` | Klien state: katalog, sesi, bahasa, opt-out |

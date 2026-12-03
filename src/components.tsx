@@ -161,10 +161,11 @@ export function Poster({
 }) {
   const height = kind === 'primary' ? Math.round(width * 1.5) : Math.round((width * 9) / 16)
   const remote = posterUrl(card.imageUrl)
-  const poster = card.item ? imageUrl(card.item, session, 'primary', width) : remote
+  // Jellyfin first, then the catalogue image: an item can exist with no artwork at all.
+  const poster = (card.item ? imageUrl(card.item, session, 'primary', width) : undefined) ?? remote
   const backdrop = card.item ? imageUrl(card.item, session, 'backdrop', width) : undefined
   // Backdrops fall back to the poster: Jellyfin only keeps the poster for most titles.
-  const src = kind === 'backdrop' ? (backdrop ?? poster) : (poster ?? remote)
+  const src = kind === 'backdrop' ? (backdrop ?? poster) : poster
 
   if (src) {
     return (
@@ -175,6 +176,8 @@ export function Poster({
         height={height}
         loading={eager ? 'eager' : 'lazy'}
         fetchPriority={eager ? 'high' : 'auto'}
+        // The AniDB CDN answers 404 when a Referer is sent at all.
+        referrerPolicy="no-referrer"
       />
     )
   }
@@ -232,19 +235,26 @@ export function CardControls({
       {onWatched && (
         <WatchedTick variant="mark" watched={Boolean(watched)} name={card.name} onChange={onWatched} />
       )}
-      {/* A file in the library is always tracked, so only a fileless card carries the bookmark. */}
-      {onTrack && !play && (
-        <button
-          type="button"
-          className="mark mark-btn"
-          data-kind={tracked ? 'tracked' : 'untracked'}
-          onClick={() => onTrack(card)}
-          aria-label={tracked ? t('card.remove', { name: card.name }) : t('card.add', { name: card.name })}
-          title={tracked ? t('card.removeShort') : t('card.addShort')}
-        >
-          {tracked ? <IconTracked /> : <IconUntracked />}
-        </button>
-      )}
+      {/* Bookmarking happens here; un-bookmarking only on the detail page, where the
+          whole entry is visible and the button can say what it removes. */}
+      {onTrack &&
+        (tracked ? (
+          <span className="mark" data-kind="tracked" title={t('card.tracked')}>
+            <IconTracked />
+            <span className="sr-only">{t('card.tracked')}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="mark mark-btn"
+            data-kind="untracked"
+            onClick={() => onTrack(card)}
+            aria-label={t('card.add', { name: card.name })}
+            title={t('card.addShort')}
+          >
+            <IconUntracked />
+          </button>
+        ))}
     </div>
   )
 }
