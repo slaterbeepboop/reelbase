@@ -13,8 +13,13 @@ const proxy = {
   '/tmdb': { target: tmdb, changeOrigin: true, rewrite: (path: string) => path.replace(/^\/tmdb/, '') },
 }
 
+// Vite rejects requests whose Host header it does not know, which is every request
+// that arrives through the tailnet domain. The wildcard keeps the cert-based host
+// working without pinning one machine name.
+const allowedHosts = ['.tailccb73f.ts.net']
+
 export default defineConfig({
   plugins: [react()],
-  server: { host: true, port: 5199, proxy },
-  preview: { host: true, port: 5199, proxy },
+  server: { host: true, port: 5199, proxy, allowedHosts },
+  preview: { host: true, port: 5199, proxy, allowedHosts },
 })
